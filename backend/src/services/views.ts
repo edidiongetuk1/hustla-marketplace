@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "../db/adapter.js";
 import { findArea, haversineKm } from "../domain/areas.js";
 import { commissionFor, payoutFor } from "../domain/money.js";
 import { tradeName } from "../domain/trades.js";
@@ -51,25 +51,25 @@ export function parsePortfolio(raw: string): PortfolioItem[] {
   }
 }
 
-export function computeRating(db: DatabaseSync, workerId: string): { avg: number | null; count: number } {
-  const row = db
-    .prepare(
-      "SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE worker_id = ? AND direction = 'CUSTOMER_TO_WORKER'"
-    )
-    .get(workerId) as { count: number; avg: number | null };
+export async function computeRating(db: Db, workerId: string): Promise<{ avg: number | null; count: number }> {
+  const row = await db.get<{ count: number; avg: number | null }>(
+    "SELECT COUNT(*) AS count, AVG(rating) AS avg FROM reviews WHERE worker_id = ? AND direction = 'CUSTOMER_TO_WORKER'",
+    [workerId]
+  );
   if (!row || row.count === 0 || row.avg === null) return { avg: null, count: 0 };
   return { avg: Math.round(row.avg * 10) / 10, count: row.count };
 }
 
-export function countPaidBookings(db: DatabaseSync, workerId: string): number {
-  const row = db
-    .prepare("SELECT COUNT(*) AS count FROM bookings WHERE worker_id = ? AND paid_at IS NOT NULL")
-    .get(workerId) as { count: number };
-  return row.count;
+export async function countPaidBookings(db: Db, workerId: string): Promise<number> {
+  const row = await db.get<{ count: number }>(
+    "SELECT COUNT(*) AS count FROM bookings WHERE worker_id = ? AND paid_at IS NOT NULL",
+    [workerId]
+  );
+  return Number(row?.count ?? 0);
 }
 
-export function computeJobsCompleted(db: DatabaseSync, worker: WorkerRow): number {
-  return worker.jobs_completed_base + countPaidBookings(db, worker.id);
+export async function computeJobsCompleted(db: Db, worker: WorkerRow): Promise<number> {
+  return worker.jobs_completed_base + (await countPaidBookings(db, worker.id));
 }
 
 function cityOf(areaName: string): string {
@@ -80,12 +80,12 @@ function distanceTo(worker: WorkerRow, lat: number, lng: number): number {
   return Math.round(haversineKm(lat, lng, worker.lat, worker.lng) * 10) / 10;
 }
 
-export function toSummary(
-  db: DatabaseSync,
+export async function toSummary(
+  db: Db,
   worker: WorkerRow,
   center?: { lat: number; lng: number }
-): WorkerSummary {
-  const rating = computeRating(db, worker.id);
+): Promise<WorkerSummary> {
+  const rating = await computeRating(db, worker.id);
   return {
     id: worker.id,
     name: worker.name,
@@ -100,7 +100,7 @@ export function toSummary(
     rateFrom: worker.rate_from,
     rating: rating.avg,
     ratingsCount: rating.count,
-    jobsCompleted: computeJobsCompleted(db, worker),
+    jobsCompleted: await computeJobsCompleted(db, worker),
     available: worker.available === 1,
     verified: worker.verification_status === "VERIFIED",
     photoUrl: worker.photo_url,
@@ -108,13 +108,12 @@ export function toSummary(
   };
 }
 
-export function toWorkerProfile(db: DatabaseSync, worker: WorkerRow): WorkerProfile {
-  const summary = toSummary(db, worker);
-  const reviews = db
-    .prepare(
-      "SELECT * FROM reviews WHERE worker_id = ? AND direction = 'CUSTOMER_TO_WORKER' ORDER BY created_at DESC"
-    )
-    .all(worker.id) as unknown as ReviewRow[];
+export async function toWorkerProfile(db: Db, worker: WorkerRow): Promise<WorkerProfile> {
+  const summary = await toSummary(db, worker);
+  const reviews = await db.all<ReviewRow>(
+    "SELECT * FROM reviews WHERE worker_id = ? AND direction = 'CUSTOMER_TO_WORKER' ORDER BY created_at DESC",
+    [worker.id]
+  );
   return {
     ...summary,
     verificationStatus: worker.verification_status,
@@ -124,11 +123,12 @@ export function toWorkerProfile(db: DatabaseSync, worker: WorkerRow): WorkerProf
   };
 }
 
-export function toWorkerMe(db: DatabaseSync, worker: WorkerRow): WorkerMe {
-  const rating = computeRating(db, worker.id);
-  const paid = db
-    .prepare("SELECT agreed_price, paid_at FROM bookings WHERE worker_id = ? AND paid_at IS NOT NULL")
-    .all(worker.id) as unknown as Array<{ agreed_price: number | null; paid_at: string }>;
+export async function toWorkerMe(db: Db, worker: WorkerRow): Promise<WorkerMe> {
+  const rating = await computeRating(db, worker.id);
+  const paid = await db.all<{ agreed_price: number | null; paid_at: string }>(
+    "SELECT agreed_price, paid_at FROM bookings WHERE worker_id = ? AND paid_at IS NOT NULL",
+    [worker.id]
+  );
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   const monthPaid = paid.filter((b) => new Date(b.paid_at).getTime() >= monthStart);
@@ -151,7 +151,7 @@ export function toWorkerMe(db: DatabaseSync, worker: WorkerRow): WorkerMe {
     stats: {
       thisMonthJobs: monthPaid.length,
       thisMonthEarnings: earnings,
-      totalJobs: computeJobsCompleted(db, worker),
+      totalJobs: await computeJobsCompleted(db, worker),
       rating: rating.avg,
       ratingsCount: rating.count,
     },
@@ -161,22 +161,18 @@ export function toWorkerMe(db: DatabaseSync, worker: WorkerRow): WorkerMe {
 // Privacy rules baked into the booking view:
 //  - the worker sees the customer's address and phone only after accepting the job;
 //  - commission and worker payout are derived from the agreed price (10% to Hustla).
-export function toBookingView(db: DatabaseSync, booking: BookingRow, user: UserRow): Booking {
-  const worker = db.prepare("SELECT * FROM workers WHERE id = ?").get(booking.worker_id) as
-    | WorkerRow
-    | undefined;
+export async function toBookingView(db: Db, booking: BookingRow, user: UserRow): Promise<Booking> {
+  const worker = await db.get<WorkerRow>("SELECT * FROM workers WHERE id = ?", [booking.worker_id]);
   const viewerIsWorker = worker?.user_id === user.id;
   const viewerRole: Role = viewerIsWorker ? "WORKER" : "CUSTOMER";
-  const bookingReviews = db
-    .prepare("SELECT * FROM reviews WHERE booking_id = ?")
-    .all(booking.id) as unknown as ReviewRow[];
+  const bookingReviews = await db.all<ReviewRow>("SELECT * FROM reviews WHERE booking_id = ?", [booking.id]);
   const customerReview = bookingReviews.find((r) => r.direction === "CUSTOMER_TO_WORKER") ?? null;
   const workerReview = bookingReviews.find((r) => r.direction === "WORKER_TO_CUSTOMER") ?? null;
   const price = booking.agreed_price;
   const accepted = booking.accepted_at !== null;
   const addressVisible = !viewerIsWorker || accepted;
   const phoneVisible = !viewerIsWorker || accepted;
-  const rating = worker ? computeRating(db, worker.id) : { avg: null, count: 0 };
+  const rating = worker ? await computeRating(db, worker.id) : { avg: null, count: 0 };
 
   return {
     id: booking.id,

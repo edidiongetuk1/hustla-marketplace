@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "./adapter.js";
 import { findArea, type AreaEntry } from "../domain/areas.js";
 import { commissionFor, payoutFor } from "../domain/money.js";
 import { TILE_COLORS } from "../domain/trades.js";
@@ -328,30 +328,25 @@ function dateOnlyFromNow(days: number): string {
   return `${y}-${m}-${day}`;
 }
 
-export function seedIfEmpty(db: DatabaseSync): boolean {
-  const row = db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number };
-  if (row.count > 0) return false;
+export async function seedIfEmpty(db: Db): Promise<boolean> {
+  const row = await db.get<{ count: number }>("SELECT COUNT(*) AS count FROM users");
+  if (row && row.count > 0) return false;
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const insertUser = db.prepare("INSERT INTO users (id, name, phone, role, created_at) VALUES (?, ?, ?, ?, ?)");
-    insertUser.run("u_ada", "Adaeze Obi", "+2348022220001", "CUSTOMER", "2026-12-01T09:00:00.000Z");
-    insertUser.run("u_w1", "Emeka Okafor", "+2348031110001", "WORKER", "2026-08-12T09:00:00.000Z");
-    insertUser.run("u_w3", "Aisha Bello", "+2348031110003", "WORKER", "2026-06-21T09:00:00.000Z");
+  await db.transaction(async (tx) => {
+    const insertUser = "INSERT INTO users (id, name, phone, role, created_at) VALUES (?, ?, ?, ?, ?)";
+    await tx.run(insertUser, ["u_ada", "Adaeze Obi", "+2348022220001", "CUSTOMER", "2026-12-01T09:00:00.000Z"]);
+    await tx.run(insertUser, ["u_w1", "Emeka Okafor", "+2348031110001", "WORKER", "2026-08-12T09:00:00.000Z"]);
+    await tx.run(insertUser, ["u_w3", "Aisha Bello", "+2348031110003", "WORKER", "2026-06-21T09:00:00.000Z"]);
 
-    const insertWorker = db.prepare(`
-      INSERT INTO workers (
+    const insertWorker = `INSERT INTO workers (
         id, user_id, name, trade_id, bio, area, lat, lng, rate_from, available, photo_url, avatar_color,
         portfolio, member_since, verification_status, verification_note, onboarding_complete, jobs_completed_base
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insertReview = db.prepare(`
-      INSERT INTO reviews (id, booking_id, worker_id, author_id, author_name, rating, comment, direction, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const insertReview = `INSERT INTO reviews (id, booking_id, worker_id, author_id, author_name, rating, comment, direction, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
     let reviewSeq = 1;
-    WORKER_SEEDS.forEach((seed, index) => {
+    for (const [index, seed] of WORKER_SEEDS.entries()) {
       const area = resolveArea(seed.area);
       const latOffset = ((index % 5) - 2) * 0.0055;
       const lngOffset = ((index % 7) - 3) * 0.0065;
@@ -361,7 +356,7 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
         label,
         color: TILE_COLORS[(index + i * 2) % TILE_COLORS.length],
       }));
-      insertWorker.run(
+      await tx.run(insertWorker, [
         seed.id,
         seed.userId ?? null,
         seed.name,
@@ -371,23 +366,23 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
         area.lat + latOffset,
         area.lng + lngOffset,
         seed.rateFrom,
-        seed.available ? 1 : 0,
+        seed.available,
         null,
         seed.avatarColor,
         JSON.stringify(portfolio),
         `${seed.memberSince}T09:00:00.000Z`,
         "VERIFIED",
         null,
-        1,
-        seed.jobsCompletedBase
-      );
+        true,
+        seed.jobsCompletedBase,
+      ]);
 
-      seed.reviewRatings.forEach((rating, i) => {
+      for (const [i, rating] of seed.reviewRatings.entries()) {
         const comment =
           rating >= 5
             ? HIGH_COMMENTS[(index * 3 + i) % HIGH_COMMENTS.length]
             : GOOD_COMMENTS[(index + i) % GOOD_COMMENTS.length];
-        insertReview.run(
+        await tx.run(insertReview, [
           `rev_seed_${reviewSeq++}`,
           null,
           seed.id,
@@ -396,19 +391,17 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
           rating,
           comment,
           "CUSTOMER_TO_WORKER",
-          isoDaysFromNow(-(7 + i * 11 + index), 12)
-        );
-      });
-    });
+          isoDaysFromNow(-(7 + i * 11 + index), 12),
+        ]);
+      }
+    }
 
-    const insertBooking = db.prepare(`
-      INSERT INTO bookings (
+    const insertBooking = `INSERT INTO bookings (
         id, reference, customer_id, customer_name, customer_phone, worker_id, description, area, address,
         scheduled_date, scheduled_time, customer_budget, agreed_price, status, created_at, updated_at,
         accepted_at, started_at, completed_at, paid_at, rated_at, declined_at, cancelled_at, disputed_at,
         cancel_reason, decline_reason, dispute_reason, payment_reference
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     const bookingBase = {
       customerId: "u_ada",
       customerName: "Adaeze Obi",
@@ -441,7 +434,7 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       createdAt: string;
       updatedAt: string;
     }) => {
-      insertBooking.run(
+      return tx.run(insertBooking, [
         b.id,
         b.reference,
         b.customerId,
@@ -469,11 +462,11 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
         b.cancelReason,
         b.declineReason,
         b.disputeReason,
-        b.paymentReference
-      );
+        b.paymentReference,
+      ]);
     };
 
-    insertBookingRow({
+    await insertBookingRow({
       ...bookingBase,
       id: "b_seed_1",
       reference: "HST-2041",
@@ -496,7 +489,7 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       paymentReference: "PAY-SEED-2041",
     });
 
-    insertBookingRow({
+    await insertBookingRow({
       ...bookingBase,
       id: "b_seed_2",
       reference: "HST-2042",
@@ -520,7 +513,7 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       paymentReference: "PAY-SEED-2042",
     });
 
-    insertBookingRow({
+    await insertBookingRow({
       ...bookingBase,
       id: "b_seed_3",
       reference: "HST-2043",
@@ -537,7 +530,7 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       updatedAt: isoDaysFromNow(0, 8),
     });
 
-    insertBookingRow({
+    await insertBookingRow({
       ...bookingBase,
       id: "b_seed_4",
       reference: "HST-2044",
@@ -555,7 +548,7 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       updatedAt: isoDaysFromNow(0, 9),
     });
 
-    insertReview.run(
+    await tx.run(insertReview, [
       `rev_seed_${reviewSeq++}`,
       "b_seed_2",
       "w5",
@@ -564,9 +557,9 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       5,
       "Fatima and her team left the flat spotless. Will use again for our shortlet.",
       "CUSTOMER_TO_WORKER",
-      isoDaysFromNow(-10, 18)
-    );
-    insertReview.run(
+      isoDaysFromNow(-10, 18),
+    ]);
+    await tx.run(insertReview, [
       `rev_seed_${reviewSeq++}`,
       "b_seed_2",
       "w5",
@@ -575,14 +568,12 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       5,
       "Punctual, friendly and clear about what she wanted. Lovely customer.",
       "WORKER_TO_CUSTOMER",
-      isoDaysFromNow(-10, 19)
-    );
+      isoDaysFromNow(-10, 19),
+    ]);
 
-    const insertPayment = db.prepare(`
-      INSERT INTO payments (reference, booking_id, amount, commission, payout, status, provider, created_at, paid_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertPayment.run(
+    const insertPayment = `INSERT INTO payments (reference, booking_id, amount, commission, payout, status, provider, created_at, paid_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    await tx.run(insertPayment, [
       "PAY-SEED-2041",
       "b_seed_1",
       12500,
@@ -591,9 +582,9 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       "paid",
       "seed",
       isoDaysFromNow(-4, 13),
-      isoDaysFromNow(-4, 13)
-    );
-    insertPayment.run(
+      isoDaysFromNow(-4, 13),
+    ]);
+    await tx.run(insertPayment, [
       "PAY-SEED-2042",
       "b_seed_2",
       6000,
@@ -602,14 +593,10 @@ export function seedIfEmpty(db: DatabaseSync): boolean {
       "paid",
       "seed",
       isoDaysFromNow(-11, 10),
-      isoDaysFromNow(-11, 10)
-    );
+      isoDaysFromNow(-11, 10),
+    ]);
 
-    db.prepare("INSERT INTO counters (name, value) VALUES ('seq', 2045)").run();
-    db.exec("COMMIT");
-    return true;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+    await tx.run("INSERT INTO counters (name, value) VALUES ('seq', 2045)");
+  });
+  return true;
 }

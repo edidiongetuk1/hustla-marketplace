@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
 import { Router, type Request } from "express";
 import type { AppContext } from "../context.js";
+import type { Db } from "../db/adapter.js";
 import { commissionFor } from "../domain/money.js";
 import { tradeName } from "../domain/trades.js";
 import type {
@@ -19,7 +19,6 @@ import type {
   VerificationRow,
   WorkerRow,
 } from "../domain/types.js";
-import { inTransaction } from "../lib/db.js";
 import { fail } from "../lib/errors.js";
 import { signAdminToken } from "../lib/jwt.js";
 import { bodyOf, queryStr, str } from "../lib/request.js";
@@ -59,23 +58,22 @@ function parseVerificationId(req: Request): number {
   return id;
 }
 
-function toAdminVerification(db: DatabaseSync, id: number): AdminVerification | undefined {
-  const row = db
-    .prepare(
-      `SELECT v.*, w.name AS worker_name, w.trade_id AS worker_trade, w.area AS worker_area, u.phone AS worker_phone
+async function toAdminVerification(db: Db, id: number): Promise<AdminVerification | undefined> {
+  const row = await db.get<
+    VerificationRow & {
+      worker_name: string;
+      worker_trade: string;
+      worker_area: string;
+      worker_phone: string | null;
+    }
+  >(
+    `SELECT v.*, w.name AS worker_name, w.trade_id AS worker_trade, w.area AS worker_area, u.phone AS worker_phone
        FROM verifications v
        JOIN workers w ON w.id = v.worker_id
        LEFT JOIN users u ON u.id = w.user_id
-       WHERE v.id = ?`
-    )
-    .get(id) as
-    | (VerificationRow & {
-        worker_name: string;
-        worker_trade: string;
-        worker_area: string;
-        worker_phone: string | null;
-      })
-    | undefined;
+       WHERE v.id = ?`,
+    [id]
+  );
   if (!row) return undefined;
   return {
     id: row.id,
@@ -94,8 +92,8 @@ function toAdminVerification(db: DatabaseSync, id: number): AdminVerification | 
   };
 }
 
-function toAdminWorker(db: DatabaseSync, worker: WorkerRow, phone: string | null): AdminWorker {
-  const rating = computeRating(db, worker.id);
+async function toAdminWorker(db: Db, worker: WorkerRow, phone: string | null): Promise<AdminWorker> {
+  const rating = await computeRating(db, worker.id);
   return {
     id: worker.id,
     name: worker.name,
@@ -112,17 +110,19 @@ function toAdminWorker(db: DatabaseSync, worker: WorkerRow, phone: string | null
     memberSince: worker.member_since,
     rating: rating.avg,
     ratingsCount: rating.count,
-    jobsCompleted: computeJobsCompleted(db, worker),
+    jobsCompleted: await computeJobsCompleted(db, worker),
   };
 }
 
-function toAdminBooking(db: DatabaseSync, booking: BookingRow): AdminBooking {
-  const worker = db
-    .prepare("SELECT name, trade_id FROM workers WHERE id = ?")
-    .get(booking.worker_id) as { name: string; trade_id: string } | undefined;
-  const payment = db
-    .prepare("SELECT status FROM payments WHERE booking_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
-    .get(booking.id) as { status: PaymentRow["status"] } | undefined;
+async function toAdminBooking(db: Db, booking: BookingRow): Promise<AdminBooking> {
+  const worker = await db.get<{ name: string; trade_id: string }>(
+    "SELECT name, trade_id FROM workers WHERE id = ?",
+    [booking.worker_id]
+  );
+  const payment = await db.get<{ status: PaymentRow["status"] }>(
+    "SELECT status FROM payments WHERE booking_id = ? ORDER BY created_at DESC LIMIT 1",
+    [booking.id]
+  );
   const price = booking.agreed_price;
   const commission = price != null ? commissionFor(price) : null;
   return {
@@ -190,77 +190,77 @@ export function adminRouter(ctx: AppContext): Router {
   });
 
   // --- Overview ---
-  router.get("/stats", (_req, res) => {
-    const userRows = db.prepare("SELECT role, COUNT(*) AS count FROM users GROUP BY role").all() as unknown as Array<{
-      role: string;
-      count: number;
-    }>;
+  router.get("/stats", async (_req, res) => {
+    const userRows = await db.all<{ role: string; count: number }>(
+      "SELECT role, COUNT(*) AS count FROM users GROUP BY role"
+    );
     const customers = userRows.find((r) => r.role === "CUSTOMER")?.count ?? 0;
     const workerUsers = userRows.find((r) => r.role === "WORKER")?.count ?? 0;
 
-    const workerRow = db
-      .prepare(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN verification_status = 'UNVERIFIED' THEN 1 ELSE 0 END) AS unverified,
-                SUM(CASE WHEN verification_status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
-                SUM(CASE WHEN verification_status = 'VERIFIED' THEN 1 ELSE 0 END) AS verified,
-                SUM(CASE WHEN verification_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,
-                SUM(CASE WHEN suspended = 1 THEN 1 ELSE 0 END) AS suspended
-         FROM workers`
-      )
-      .get() as {
+    const workerRow = await db.get<{
       total: number;
       unverified: number | null;
       pending: number | null;
       verified: number | null;
       rejected: number | null;
       suspended: number | null;
-    };
+    }>(
+      `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN verification_status = 'UNVERIFIED' THEN 1 ELSE 0 END) AS unverified,
+                SUM(CASE WHEN verification_status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+                SUM(CASE WHEN verification_status = 'VERIFIED' THEN 1 ELSE 0 END) AS verified,
+                SUM(CASE WHEN verification_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,
+                SUM(CASE WHEN suspended THEN 1 ELSE 0 END) AS suspended
+         FROM workers`
+    );
 
-    const bookingRows = db.prepare("SELECT status, COUNT(*) AS count FROM bookings GROUP BY status").all() as unknown as Array<{
-      status: BookingStatus;
-      count: number;
-    }>;
+    const bookingRows = await db.all<{ status: BookingStatus; count: number }>(
+      "SELECT status, COUNT(*) AS count FROM bookings GROUP BY status"
+    );
     const byStatus = Object.fromEntries(BOOKING_STATUSES.map((s) => [s, 0])) as Record<BookingStatus, number>;
     for (const row of bookingRows) byStatus[row.status] = row.count;
     const totalBookings = bookingRows.reduce((sum, r) => sum + r.count, 0);
 
-    const money = db
-      .prepare(
-        `SELECT COALESCE(SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END), 0) AS collected,
+    const money = await db.get<{
+      collected: number;
+      commission: number;
+      payouts: number;
+      paidCount: number;
+      pendingCount: number;
+    }>(
+      `SELECT COALESCE(SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END), 0) AS collected,
                 COALESCE(SUM(CASE WHEN status = 'paid' THEN commission ELSE 0 END), 0) AS commission,
                 COALESCE(SUM(CASE WHEN status = 'paid' THEN payout ELSE 0 END), 0) AS payouts,
-                COALESCE(SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END), 0) AS paidCount,
-                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pendingCount
+                COALESCE(SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END), 0) AS "paidCount",
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS "pendingCount"
          FROM payments`
-      )
-      .get() as { collected: number; commission: number; payouts: number; paidCount: number; pendingCount: number };
+    );
 
     const pendingVerifications = (
-      db.prepare("SELECT COUNT(*) AS count FROM verifications WHERE status = 'PENDING'").get() as { count: number }
-    ).count;
+      await db.get<{ count: number }>("SELECT COUNT(*) AS count FROM verifications WHERE status = 'PENDING'")
+    )?.count ?? 0;
     const openDisputes = (
-      db.prepare("SELECT COUNT(*) AS count FROM bookings WHERE status = 'DISPUTED' AND resolved_at IS NULL").get() as {
-        count: number;
-      }
-    ).count;
+      await db.get<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM bookings WHERE status = 'DISPUTED' AND resolved_at IS NULL"
+      )
+    )?.count ?? 0;
 
     const stats: AdminStats = {
       users: { total: customers + workerUsers, customers, workers: workerUsers },
       workers: {
-        total: workerRow.total,
-        unverified: workerRow.unverified ?? 0,
-        pending: workerRow.pending ?? 0,
-        verified: workerRow.verified ?? 0,
-        rejected: workerRow.rejected ?? 0,
-        suspended: workerRow.suspended ?? 0,
+        total: workerRow?.total ?? 0,
+        unverified: workerRow?.unverified ?? 0,
+        pending: workerRow?.pending ?? 0,
+        verified: workerRow?.verified ?? 0,
+        rejected: workerRow?.rejected ?? 0,
+        suspended: workerRow?.suspended ?? 0,
       },
       bookings: {
         total: totalBookings,
         active: ACTIVE_STATUSES.reduce((sum, s) => sum + byStatus[s], 0),
         byStatus,
       },
-      money,
+      money: money ?? { collected: 0, commission: 0, payouts: 0, paidCount: 0, pendingCount: 0 },
       pendingVerifications,
       openDisputes,
     };
@@ -269,27 +269,27 @@ export function adminRouter(ctx: AppContext): Router {
 
   // --- ID verification review queue ---
 
-  router.get("/verifications", (req, res) => {
+  router.get("/verifications", async (req, res) => {
     const status = queryStr(req.query.status).toUpperCase() || "PENDING";
     if (!VERIFICATION_STATUSES.includes(status)) fail("Unknown verification status.");
-    const rows = db
-      .prepare(
-        `SELECT v.id FROM verifications v
+    const rows = await db.all<{ id: number }>(
+      `SELECT v.id FROM verifications v
          WHERE (? = 'ALL' OR v.status = ?)
          ORDER BY CASE WHEN v.status = 'PENDING' THEN 0 ELSE 1 END, v.id DESC
-         LIMIT 200`
-      )
-      .all(status, status) as unknown as Array<{ id: number }>;
-    const verifications = rows.map((row) => toAdminVerification(db, row.id)).filter((v): v is AdminVerification => !!v);
+         LIMIT 200`,
+      [status, status]
+    );
+    const resolved = await Promise.all(rows.map((row) => toAdminVerification(db, row.id)));
+    const verifications = resolved.filter((v): v is AdminVerification => !!v);
     res.json({ verifications });
   });
 
   // The ID photo is streamed only to an authenticated admin and only while the review is pending.
-  router.get("/verifications/:id/document", (req, res) => {
+  router.get("/verifications/:id/document", async (req, res) => {
     const id = parseVerificationId(req);
-    const row = db.prepare("SELECT * FROM verifications WHERE id = ?").get(id) as VerificationRow | undefined;
+    const row = await db.get<VerificationRow>("SELECT * FROM verifications WHERE id = ?", [id]);
     if (!row) fail("We couldn't find that verification.", "NOT_FOUND", 404);
-    const doc = storage.readPrivateRef(row.document_ref);
+    const doc = await storage.readPrivateRef(row.document_ref);
     if (!doc) fail("That ID document is no longer available.", "NOT_FOUND", 404);
     res.setHeader("Content-Type", doc.mimeType);
     res.setHeader("Content-Disposition", `inline; filename="id-document-${row.id}.${doc.filename.split(".").pop()}"`);
@@ -298,51 +298,53 @@ export function adminRouter(ctx: AppContext): Router {
     res.send(doc.buffer);
   });
 
-  router.post("/verifications/:id/approve", (req, res) => {
+  router.post("/verifications/:id/approve", async (req, res) => {
     const id = parseVerificationId(req);
-    const row = db.prepare("SELECT * FROM verifications WHERE id = ?").get(id) as VerificationRow | undefined;
+    const row = await db.get<VerificationRow>("SELECT * FROM verifications WHERE id = ?", [id]);
     if (!row) fail("We couldn't find that verification.", "NOT_FOUND", 404);
     if (row.status !== "PENDING") fail("This verification has already been decided.", "INVALID_STATE", 409);
     const now = nowIso();
-    inTransaction(db, () => {
-      db.prepare(
-        "UPDATE verifications SET status = 'VERIFIED', note = NULL, document_ref = NULL, reviewed_at = ? WHERE id = ?"
-      ).run(now, row.id);
-      db.prepare("UPDATE workers SET verification_status = 'VERIFIED', verification_note = NULL WHERE id = ?").run(
-        row.worker_id
+    await db.transaction(async (tx) => {
+      await tx.run(
+        "UPDATE verifications SET status = 'VERIFIED', note = NULL, document_ref = NULL, reviewed_at = ? WHERE id = ?",
+        [now, row.id]
       );
+      await tx.run("UPDATE workers SET verification_status = 'VERIFIED', verification_note = NULL WHERE id = ?", [
+        row.worker_id,
+      ]);
     });
-    storage.removeRef(row.document_ref);
-    res.json(toAdminVerification(db, row.id));
+    await storage.removeRef(row.document_ref);
+    res.json(await toAdminVerification(db, row.id));
   });
 
-  router.post("/verifications/:id/reject", (req, res) => {
+  router.post("/verifications/:id/reject", async (req, res) => {
     const id = parseVerificationId(req);
-    const row = db.prepare("SELECT * FROM verifications WHERE id = ?").get(id) as VerificationRow | undefined;
+    const row = await db.get<VerificationRow>("SELECT * FROM verifications WHERE id = ?", [id]);
     if (!row) fail("We couldn't find that verification.", "NOT_FOUND", 404);
     if (row.status !== "PENDING") fail("This verification has already been decided.", "INVALID_STATE", 409);
     const note = str(bodyOf(req).note).trim();
     if (note.length < 3) fail("Add a short reason so the worker knows what to fix.");
     if (note.length > 300) fail("Keep the reason under 300 characters.");
     const now = nowIso();
-    inTransaction(db, () => {
-      db.prepare(
-        "UPDATE verifications SET status = 'REJECTED', note = ?, document_ref = NULL, reviewed_at = ? WHERE id = ?"
-      ).run(note, now, row.id);
-      db.prepare("UPDATE workers SET verification_status = 'REJECTED', verification_note = ? WHERE id = ?").run(
-        note,
-        row.worker_id
+    await db.transaction(async (tx) => {
+      await tx.run(
+        "UPDATE verifications SET status = 'REJECTED', note = ?, document_ref = NULL, reviewed_at = ? WHERE id = ?",
+        [note, now, row.id]
       );
+      await tx.run("UPDATE workers SET verification_status = 'REJECTED', verification_note = ? WHERE id = ?", [
+        note,
+        row.worker_id,
+      ]);
     });
-    storage.removeRef(row.document_ref);
-    res.json(toAdminVerification(db, row.id));
+    await storage.removeRef(row.document_ref);
+    res.json(await toAdminVerification(db, row.id));
   });
 
   // --- Disputes ---
   // Outcomes: CUSTOMER -> booking cancelled (refund handled manually), WORKER / DISMISSED -> booking
   // restored to the status it had before it was reported.
 
-  router.get("/disputes", (req, res) => {
+  router.get("/disputes", async (req, res) => {
     const filter = queryStr(req.query.status).toLowerCase() || "open";
     if (!["open", "resolved", "all"].includes(filter)) fail("Unknown dispute filter.");
     const where =
@@ -351,16 +353,14 @@ export function adminRouter(ctx: AppContext): Router {
         : filter === "resolved"
           ? "b.disputed_at IS NOT NULL AND b.resolved_at IS NOT NULL"
           : "b.disputed_at IS NOT NULL";
-    const rows = db
-      .prepare(`SELECT b.* FROM bookings b WHERE ${where} ORDER BY COALESCE(b.resolved_at, b.disputed_at) DESC, b.rowid DESC LIMIT 200`)
-      .all() as unknown as BookingRow[];
-    res.json({ disputes: rows.map((row) => toAdminBooking(db, row)) });
+    const rows = await db.all<BookingRow>(
+      `SELECT b.* FROM bookings b WHERE ${where} ORDER BY COALESCE(b.resolved_at, b.disputed_at) DESC LIMIT 200`
+    );
+    res.json({ disputes: await Promise.all(rows.map((row) => toAdminBooking(db, row))) });
   });
 
-  router.post("/disputes/:id/resolve", (req, res) => {
-    const booking = db.prepare("SELECT * FROM bookings WHERE id = ?").get(String(req.params.id)) as
-      | BookingRow
-      | undefined;
+  router.post("/disputes/:id/resolve", async (req, res) => {
+    const booking = await db.get<BookingRow>("SELECT * FROM bookings WHERE id = ?", [String(req.params.id)]);
     if (!booking) fail("We couldn't find that booking.", "NOT_FOUND", 404);
     if (booking.status !== "DISPUTED" || booking.resolved_at) {
       fail("This dispute has already been resolved.", "INVALID_STATE", 409);
@@ -372,40 +372,41 @@ export function adminRouter(ctx: AppContext): Router {
     const now = nowIso();
     const previous = booking.status_before_dispute;
     const restored: BookingStatus = previous && RESTORABLE_STATUSES.includes(previous) ? previous : "ACCEPTED";
-    inTransaction(db, () => {
+    await db.transaction(async (tx) => {
       if (outcome === "CUSTOMER") {
-        db.prepare(
+        await tx.run(
           `UPDATE bookings
            SET status = 'CANCELLED', cancelled_at = ?, cancel_reason = ?, dispute_outcome = ?, dispute_note = ?,
                resolved_at = ?, updated_at = ?
-           WHERE id = ?`
-        ).run(now, "Cancelled after dispute review", outcome, note, now, now, booking.id);
+           WHERE id = ?`,
+          [now, "Cancelled after dispute review", outcome, note, now, now, booking.id]
+        );
       } else {
-        db.prepare(
+        await tx.run(
           `UPDATE bookings SET status = ?, dispute_outcome = ?, dispute_note = ?, resolved_at = ?, updated_at = ?
-           WHERE id = ?`
-        ).run(restored, outcome, note, now, now, booking.id);
+           WHERE id = ?`,
+          [restored, outcome, note, now, now, booking.id]
+        );
       }
     });
-    const updated = db.prepare("SELECT * FROM bookings WHERE id = ?").get(booking.id) as unknown as BookingRow;
-    res.json(toAdminBooking(db, updated));
+    const updated = (await db.get<BookingRow>("SELECT * FROM bookings WHERE id = ?", [booking.id])) as BookingRow;
+    res.json(await toAdminBooking(db, updated));
   });
 
   // --- Workers ---
 
-  router.get("/workers", (req, res) => {
+  router.get("/workers", async (req, res) => {
     const status = queryStr(req.query.status).toUpperCase() || "ALL";
     if (!WORKER_STATUSES.includes(status)) fail("Unknown worker status.");
     const q = queryStr(req.query.q).trim().toLowerCase();
-    const rows = db
-      .prepare(
-        `SELECT w.*, u.phone AS phone FROM workers w LEFT JOIN users u ON u.id = w.user_id
+    const rows = await db.all<WorkerRow & { phone: string | null }>(
+      `SELECT w.*, u.phone AS phone FROM workers w LEFT JOIN users u ON u.id = w.user_id
          WHERE (? = 'ALL' OR w.verification_status = ?)
          ORDER BY CASE w.verification_status WHEN 'PENDING' THEN 0 WHEN 'UNVERIFIED' THEN 1 WHEN 'VERIFIED' THEN 2 ELSE 3 END,
-                  w.name COLLATE NOCASE`
-      )
-      .all(status, status) as unknown as Array<WorkerRow & { phone: string | null }>;
-    let workers = rows.map((row) => toAdminWorker(db, row, row.phone ?? null));
+                  LOWER(w.name)`,
+      [status, status]
+    );
+    let workers = await Promise.all(rows.map((row) => toAdminWorker(db, row, row.phone ?? null)));
     if (q) {
       workers = workers.filter((w) =>
         [w.name, w.area, w.tradeName, w.phone ?? ""].join(" ").toLowerCase().includes(q)
@@ -414,42 +415,41 @@ export function adminRouter(ctx: AppContext): Router {
     res.json({ workers });
   });
 
-  router.patch("/workers/:id", (req, res) => {
-    const worker = getWorker(db, String(req.params.id));
+  router.patch("/workers/:id", async (req, res) => {
+    const worker = await getWorker(db, String(req.params.id));
     if (!worker) fail("We couldn't find that worker.", "NOT_FOUND", 404);
     const body = bodyOf(req);
     const hasAvailable = typeof body.available === "boolean";
     const hasSuspended = typeof body.suspended === "boolean";
     if (!hasAvailable && !hasSuspended) fail("Nothing to update.");
-    inTransaction(db, () => {
+    await db.transaction(async (tx) => {
       if (hasAvailable) {
-        db.prepare("UPDATE workers SET available = ? WHERE id = ?").run(body.available ? 1 : 0, worker.id);
+        await tx.run("UPDATE workers SET available = ? WHERE id = ?", [body.available, worker.id]);
       }
       if (hasSuspended) {
-        db.prepare("UPDATE workers SET suspended = ? WHERE id = ?").run(body.suspended ? 1 : 0, worker.id);
+        await tx.run("UPDATE workers SET suspended = ? WHERE id = ?", [body.suspended, worker.id]);
       }
     });
-    const fresh = getWorker(db, worker.id) as WorkerRow;
+    const fresh = (await getWorker(db, worker.id)) as WorkerRow;
     const user = fresh.user_id
-      ? (db.prepare("SELECT phone FROM users WHERE id = ?").get(fresh.user_id) as { phone: string } | undefined)
+      ? await db.get<{ phone: string }>("SELECT phone FROM users WHERE id = ?", [fresh.user_id])
       : undefined;
-    res.json(toAdminWorker(db, fresh, user?.phone ?? null));
+    res.json(await toAdminWorker(db, fresh, user?.phone ?? null));
   });
 
   // --- Bookings ---
 
-  router.get("/bookings", (req, res) => {
+  router.get("/bookings", async (req, res) => {
     const status = queryStr(req.query.status).toUpperCase() || "ALL";
     if (status !== "ALL" && !BOOKING_STATUSES.includes(status as BookingStatus)) {
       fail("Unknown booking status.");
     }
     const q = queryStr(req.query.q).trim().toLowerCase();
-    const rows = db
-      .prepare(
-        `SELECT * FROM bookings WHERE (? = 'ALL' OR status = ?) ORDER BY created_at DESC, rowid DESC LIMIT 500`
-      )
-      .all(status, status) as unknown as BookingRow[];
-    let bookings = rows.map((row) => toAdminBooking(db, row));
+    const rows = await db.all<BookingRow>(
+      `SELECT * FROM bookings WHERE (? = 'ALL' OR status = ?) ORDER BY created_at DESC LIMIT 500`,
+      [status, status]
+    );
+    let bookings = await Promise.all(rows.map((row) => toAdminBooking(db, row)));
     if (q) {
       bookings = bookings.filter((b) =>
         [b.id, b.reference, b.customerName, b.workerName, b.area, b.description].join(" ").toLowerCase().includes(q)
@@ -458,32 +458,29 @@ export function adminRouter(ctx: AppContext): Router {
     res.json({ bookings });
   });
 
-  router.get("/bookings/:id", (req, res) => {
-    const booking = db.prepare("SELECT * FROM bookings WHERE id = ?").get(String(req.params.id)) as
-      | BookingRow
-      | undefined;
+  router.get("/bookings/:id", async (req, res) => {
+    const booking = await db.get<BookingRow>("SELECT * FROM bookings WHERE id = ?", [String(req.params.id)]);
     if (!booking) fail("We couldn't find that booking.", "NOT_FOUND", 404);
-    res.json(toAdminBooking(db, booking));
+    res.json(await toAdminBooking(db, booking));
   });
 
   // --- Payments ledger ---
 
-  router.get("/payments", (req, res) => {
+  router.get("/payments", async (req, res) => {
     const status = queryStr(req.query.status).toLowerCase() || "all";
     if (!PAYMENT_STATUSES.includes(status)) fail("Unknown payment status.");
-    const rows = db
-      .prepare(
-        `SELECT p.*, b.reference AS booking_reference, b.customer_name AS customer_name, w.name AS worker_name
+    const rows = await db.all<
+      PaymentRow & { booking_reference: string; customer_name: string; worker_name: string | null }
+    >(
+      `SELECT p.*, b.reference AS booking_reference, b.customer_name AS customer_name, w.name AS worker_name
          FROM payments p
          JOIN bookings b ON b.id = p.booking_id
          LEFT JOIN workers w ON w.id = b.worker_id
          WHERE (? = 'all' OR p.status = ?)
-         ORDER BY p.created_at DESC, p.rowid DESC
-         LIMIT 500`
-      )
-      .all(status, status) as unknown as Array<
-      PaymentRow & { booking_reference: string; customer_name: string; worker_name: string | null }
-    >;
+         ORDER BY p.created_at DESC
+         LIMIT 500`,
+      [status, status]
+    );
     const payments: AdminPayment[] = rows.map((row) => ({
       reference: row.reference,
       bookingId: row.booking_id,
@@ -498,14 +495,15 @@ export function adminRouter(ctx: AppContext): Router {
       createdAt: row.created_at,
       paidAt: row.paid_at,
     }));
-    const totals = db
-      .prepare(
-        `SELECT COALESCE(SUM(amount), 0) AS collected, COALESCE(SUM(commission), 0) AS commission,
+    const totals = await db.get<{ collected: number; commission: number; payouts: number }>(
+      `SELECT COALESCE(SUM(amount), 0) AS collected, COALESCE(SUM(commission), 0) AS commission,
                 COALESCE(SUM(payout), 0) AS payouts
          FROM payments WHERE status = 'paid'`
-      )
-      .get() as { collected: number; commission: number; payouts: number };
-    const result: AdminPaymentsResult = { payments, totals };
+    );
+    const result: AdminPaymentsResult = {
+      payments,
+      totals: totals ?? { collected: 0, commission: 0, payouts: 0 },
+    };
     res.json(result);
   });
 

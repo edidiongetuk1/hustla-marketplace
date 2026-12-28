@@ -2,7 +2,7 @@
 
 Standalone Node + TypeScript + Express server for the Hustla marketplace. It is completely separate from the customer/worker app (`../frontend`) and the admin app (`../admin`); the frontend talks to it only over HTTP.
 
-For local development it persists to SQLite (`node:sqlite`, zero setup). `db/schema.sql` holds the PostgreSQL + PostGIS equivalent for a managed database (e.g. Supabase).
+For local development it persists to SQLite (`node:sqlite`, zero setup) and stores uploads on local disk. Setting `DATABASE_URL` switches to PostgreSQL (e.g. Supabase free tier) and `STORAGE_PROVIDER=supabase` switches uploads to Supabase Storage buckets; the same SQL runs on both databases through a small async adapter.
 
 ## Run it
 
@@ -18,8 +18,10 @@ Other scripts:
 | `pnpm dev` | Start with hot reload (`tsx watch`) |
 | `pnpm build` / `pnpm start` | Compile to `dist/` and run the compiled server |
 | `pnpm typecheck` | TypeScript check only |
-| `pnpm smoke` | Full HTTP contract test on a throwaway DB + upload dir (31 checks) |
-| `pnpm db:reset` | Delete the local database and uploaded files; next start re-seeds |
+| `pnpm smoke` | Full HTTP contract test on a throwaway SQLite DB + local upload dir (31 checks) |
+| `pnpm smoke:pg` | Same 31 checks against PostgreSQL (in-process PGlite over the real pg wire protocol) |
+| `pnpm db:setup` | Prepare the configured database + storage: apply `db/schema.sql` to `DATABASE_URL` (or create the SQLite file) and create Supabase buckets if missing. Idempotent |
+| `pnpm db:reset` | Delete the local SQLite database and uploaded files; next start re-seeds (refuses to run when `DATABASE_URL` is set) |
 
 Copy `.env.example` to `.env` to override defaults. Everything works out of the box in dev.
 
@@ -29,7 +31,8 @@ Copy `.env.example` to `.env` to override defaults. Everything works out of the 
 | --- | --- | --- |
 | `NODE_ENV` | `development` | `production` enables strict guards |
 | `PORT` | `4000` | |
-| `DATABASE_PATH` | `./data/hustla.db` | SQLite file |
+| `DATABASE_PATH` | `./data/hustla.db` | SQLite file (used when `DATABASE_URL` is empty) |
+| `DATABASE_URL` | – | PostgreSQL connection string (e.g. Supabase). When set, the API uses PostgreSQL and applies `db/schema.sql` on startup |
 | `JWT_SECRET` | dev placeholder | Must be ≥ 32 chars in production |
 | `FRONTEND_URL` | `http://localhost:3000` | Allowed CORS origin + payment callback base |
 | `ADMIN_URL` | `http://localhost:3001` | Where the admin app runs; added to the allowed CORS origins |
@@ -47,7 +50,12 @@ Copy `.env.example` to `.env` to override defaults. Everything works out of the 
 | `ALLOW_DEMO_APPROVE` | `true` in dev | Enables `POST /api/workers/me/demo-approve` for demos; default off in production |
 | `PAYMENT_PROVIDER` | `mock` | `mock` (hosted mock checkout page in the app) or `paystack` |
 | `PAYSTACK_SECRET_KEY` | – | Required when `PAYMENT_PROVIDER=paystack` |
-| `UPLOAD_DIR` | `./data/uploads` | Public images; ID documents go to a sibling `private-uploads/` that is never served |
+| `STORAGE_PROVIDER` | `local` | `local` (disk) or `supabase` (Supabase Storage buckets) |
+| `SUPABASE_URL` | – | Supabase Project URL. Required when `STORAGE_PROVIDER=supabase` |
+| `SUPABASE_SERVICE_ROLE_KEY` | – | Supabase service_role key (server-side secret). Required when `STORAGE_PROVIDER=supabase` |
+| `SUPABASE_PUBLIC_BUCKET` | `hustla-public` | Public bucket for portfolio photos/avatars |
+| `SUPABASE_PRIVATE_BUCKET` | `hustla-private` | Private bucket for ID documents (never public; read only through the admin endpoint) |
+| `UPLOAD_DIR` | `./data/uploads` | Local mode only: public images; ID documents go to a sibling `private-uploads/` that is never served |
 | `MAX_UPLOAD_MB` | `3` | |
 
 ## API
@@ -55,7 +63,7 @@ Copy `.env.example` to `.env` to override defaults. Everything works out of the 
 All responses are JSON. Errors look like `{ "error": { "code": "INVALID_STATE", "message": "..." } }`. Auth is `Authorization: Bearer <token>`.
 
 ### Health
-- `GET /api/health` → `{ ok, service, time, providers: { sms, idVerification, payments }, demoApprove }`
+- `GET /api/health` → `{ ok, service, time, providers: { sms, idVerification, payments, storage, database }, demoApprove }`
 
 ### Waitlist
 - `POST /api/waitlist` `{ name, phone, role?, area?, tradeId? }` → `{ ok: true, position }` (idempotent per phone)
@@ -96,7 +104,7 @@ Status flow: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → 
 `mock` provider returns `authorizationUrl: "/pay/<reference>"` with `mock: true`; the frontend's existing `/pay/[reference]` page calls `verify`. `paystack` provider initialises a real Paystack transaction (NGN, kobo) and verifies it server-side; card data never reaches this server.
 
 ### Uploads
-- `POST /api/uploads` (auth) — multipart `file` + `purpose` (`portfolio` default → public `/uploads/...`; `id` → private dir, never served). Images only (jpeg/png/webp/gif), `MAX_UPLOAD_MB` limit. Returns `{ url }`.
+- `POST /api/uploads` (auth) — multipart `file` + `purpose` (`portfolio` default → public URL: local `/uploads/...` or the Supabase public bucket; `id` → private storage, never served directly). Images only (jpeg/png/webp/gif), `MAX_UPLOAD_MB` limit. Returns `{ url }`.
 
 ### Admin (`/api/admin`)
 
@@ -125,11 +133,12 @@ Swappable via env — each lives in `src/providers/`:
 - **SMS**: `ConsoleSmsProvider` (dev), `TermiiSmsProvider` (production)
 - **ID verification**: `ManualReviewProvider` (pending admin review), `InstantCheckProvider` (format check)
 - **Payments**: `MockPaymentProvider` (dev), `PaystackPaymentProvider` (production)
-- **Storage**: `LocalStorage` — public uploads dir + private ID dir
+- **Storage**: `LocalStorage` (dev disk) or `SupabaseStorage` (Supabase Storage REST API; public + private buckets)
+- **Database**: SQLite via `node:sqlite` (dev / default) or PostgreSQL via `pg` (when `DATABASE_URL` is set)
 
 ## Privacy notes (NDPA 2023 / GAID 2025)
 
-- Verification stores the **result** only; the raw ID number is never written to disk, logs, or the database (the smoke test scans the SQLite file for it).
+- Verification stores the **result** only; the raw ID number is never written to disk, logs, or the database (the smoke tests check the SQLite files and the PostgreSQL rows for it).
 - ID document photos are uploaded with `purpose=id`, stored outside the publicly served directory, and deleted as soon as a decision is recorded (instant verification, demo approve, or admin approval/rejection). Until then they can only be viewed by an authenticated admin through `GET /api/admin/verifications/:id/document`.
 - A worker only sees a customer's address and phone after accepting the booking.
 - Locations are only the worker's service area; there is no background or live tracking.
@@ -144,15 +153,15 @@ First start seeds 17 verified workers across trades/areas, one customer (Adaeze 
 ```
 src/
   app.ts, server.ts, context.ts, config.ts
-  db/        schema.ts (SQLite), connection.ts, seed.ts
+  db/        adapter.ts (async Db interface), sqlite.ts, postgres.ts, schema.ts (SQLite DDL), connection.ts, seed.ts
   domain/    types, areas, trades, money, format
   lib/       errors, jwt, db helpers, request, time
   middleware/auth.ts  requireAuth (user), requireAdmin (admin JWT)
   routes/    auth, workers, bookings, payments, uploads, waitlist, admin
   services/  views (API shapes), access (authz helpers)
   providers/ sms, id-verification, payments, storage
-  scripts/   smoke.ts, reset-db.ts
-db/schema.sql  production PostgreSQL + PostGIS DDL
+  scripts/   smoke.ts, smoke-pg.ts, setup.ts, reset-db.ts
+db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is set)
 ```
 
 ## Production checklist
@@ -160,3 +169,6 @@ db/schema.sql  production PostgreSQL + PostGIS DDL
 - Set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters) — the server refuses to start otherwise.
 - Set `ALLOW_DEMO_APPROVE=false` so workers cannot approve themselves; ID checks then go through the admin verification queue (`ID_VERIFY_PROVIDER=manual`).
 - Set `ADMIN_URL` (and `FRONTEND_URL`) to your deployed origins so CORS allows the admin app.
+- Database (Supabase free tier): create a project, copy the connection string (URI) into `DATABASE_URL` (use the **Session pooler** URI if your host is IPv4-only), and run `pnpm db:setup` once (or just start the API — it applies the idempotent schema on boot).
+- Storage (Supabase free tier): create a Storage-enabled project, set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, then run `pnpm db:setup` to create the public/private buckets (or let the first API start do it).
+- Keep every secret in `backend/.env` locally and in your host's env-var dashboard in production. Only `.env.example` placeholders belong in git; never put the service_role key or Paystack/Termii secrets in `NEXT_PUBLIC_*` variables.

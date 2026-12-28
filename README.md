@@ -78,14 +78,17 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
 
 ## Going to production
 
-- **Backend**: set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, `SMS_PROVIDER=termii` + `TERMII_API_KEY`, `PAYMENT_PROVIDER=paystack` + `PAYSTACK_SECRET_KEY`, `ID_VERIFY_PROVIDER=manual` (admin review), `ALLOW_DEMO_APPROVE=false`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters — the server refuses to start without them). Point `ADMIN_URL` at the deployed admin origin. `backend/db/schema.sql` has the PostgreSQL + PostGIS schema (e.g. Supabase) for the managed database. See [`backend/README.md`](backend/README.md) for the full env reference and endpoint list.
+- **Backend**: set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, `SMS_PROVIDER=termii` + `TERMII_API_KEY`, `PAYMENT_PROVIDER=paystack` + `PAYSTACK_SECRET_KEY`, `ID_VERIFY_PROVIDER=manual` (admin review), `ALLOW_DEMO_APPROVE=false`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters — the server refuses to start without them). Point `ADMIN_URL` at the deployed admin origin.
+  - **Database (Supabase free tier)**: set `DATABASE_URL` to the Supabase connection string (URI) and run `pnpm db:setup` once — it applies the idempotent PostgreSQL schema in `backend/db/schema.sql` (the API also applies it on startup). Without `DATABASE_URL` the API falls back to a local SQLite file.
+  - **Uploads (Supabase Storage free tier)**: set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`; `pnpm db:setup` creates the `hustla-public` and `hustla-private` buckets if missing.
+  - Put every key in your host's environment-variable dashboard (or `backend/.env` locally) — never in git and never in `NEXT_PUBLIC_*` variables. See [`backend/README.md`](backend/README.md) for the full env reference and endpoint list.
 - **Frontend**: set `NEXT_PUBLIC_API_MODE=live`, `NEXT_PUBLIC_API_URL=https://<api-host>/api`, drop `NEXT_PUBLIC_DEMO_TOOLS`, and deploy to Vercel. Point the backend's `FRONTEND_URL` / `CORS_ORIGINS` at the deployed origin.
 - **Admin**: set `NEXT_PUBLIC_API_URL=https://<api-host>/api`, unset `NEXT_PUBLIC_DEMO_HINT` (hides the dev credentials hint), and deploy separately. See [`admin/README.md`](admin/README.md).
 
 ## Checks
 
 ```bash
-cd backend  && pnpm typecheck && pnpm smoke && pnpm build   # 31-check API contract test on a throwaway DB
+cd backend  && pnpm typecheck && pnpm smoke && pnpm smoke:pg && pnpm build   # 31-check API contract test on SQLite and PostgreSQL
 cd frontend && npx tsc --noEmit && pnpm lint && pnpm build
 cd admin    && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 ```

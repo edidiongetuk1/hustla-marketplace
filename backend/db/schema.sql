@@ -1,18 +1,13 @@
--- Hustla production schema: PostgreSQL 15+ with PostGIS.
+-- Hustla PostgreSQL schema (PostgreSQL 15+, e.g. Supabase).
 --
--- The local development server runs on SQLite (src/db/schema.ts) with the same
--- tables and column names; this file is the managed-database (Supabase) equivalent
--- to apply when moving off the local store. Differences from the SQLite version:
---   * timestamps are timestamptz (the API serialises them as ISO strings either way)
---   * booleans are real booleans
---   * worker coordinates are stored as geography(Point, 4326) for distance queries
---   * enums are CHECK constraints so the two schemas stay easy to compare
+-- Applied automatically on API startup (and by `pnpm db:setup`). Every statement is
+-- idempotent. The local SQLite schema (src/db/schema.ts) has the same tables and
+-- column names, and the API runs the same SQL against both databases: the adapter
+-- normalises booleans to 0/1, timestamps to ISO strings and JSONB to JSON text.
 --
 -- Privacy: the raw ID number is never stored anywhere in this schema.
 -- `verifications.document_ref` only points at a pending ID photo; the object is
 -- deleted and the column cleared once a decision is recorded.
-
-CREATE EXTENSION IF NOT EXISTS postgis;
 
 CREATE TABLE IF NOT EXISTS counters (
   name TEXT PRIMARY KEY,
@@ -34,31 +29,26 @@ CREATE TABLE IF NOT EXISTS workers (
   trade_id TEXT NOT NULL DEFAULT 'plumber',
   bio TEXT NOT NULL DEFAULT '',
   area TEXT NOT NULL DEFAULT '',
-  location geography(Point, 4326),
+  lat DOUBLE PRECISION NOT NULL DEFAULT 0,
+  lng DOUBLE PRECISION NOT NULL DEFAULT 0,
   rate_from INTEGER NOT NULL DEFAULT 0,
   available BOOLEAN NOT NULL DEFAULT true,
   photo_url TEXT,
   avatar_color TEXT NOT NULL,
   portfolio JSONB NOT NULL DEFAULT '[]'::jsonb,
-  member_since DATE NOT NULL DEFAULT CURRENT_DATE,
+  member_since TEXT NOT NULL,
   verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED'
     CHECK (verification_status IN ('UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED')),
   verification_note TEXT,
   onboarding_complete BOOLEAN NOT NULL DEFAULT false,
   jobs_completed_base INTEGER NOT NULL DEFAULT 0,
-  suspended BOOLEAN NOT NULL DEFAULT false,
-  CONSTRAINT workers_location_present CHECK (location IS NOT NULL) -- enforced once onboarding completes
+  suspended BOOLEAN NOT NULL DEFAULT false
 );
-
 CREATE INDEX IF NOT EXISTS idx_workers_search ON workers (trade_id, verification_status, onboarding_complete);
-CREATE INDEX IF NOT EXISTS idx_workers_location ON workers USING GIST (location);
 
--- Example nearby-worker query (used by GET /api/workers/search):
---   SELECT w.*, ST_Distance(w.location, ST_MakePoint($lng, $lat)::geography) / 1000 AS distance_km
---   FROM workers w
---   WHERE w.trade_id = $trade AND w.verification_status = 'VERIFIED' AND w.onboarding_complete
---   ORDER BY distance_km ASC;
-
+-- Verification RESULT only. The raw ID number is never stored anywhere.
+-- document_ref points at the uploaded ID photo only while a manual review is pending;
+-- the object is deleted and the column cleared as soon as a decision is recorded.
 CREATE TABLE IF NOT EXISTS verifications (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
@@ -81,7 +71,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   description TEXT NOT NULL,
   area TEXT NOT NULL,
   address TEXT NOT NULL,
-  scheduled_date DATE NOT NULL,
+  scheduled_date TEXT NOT NULL,
   scheduled_time TEXT NOT NULL,
   customer_budget INTEGER,
   agreed_price INTEGER,
@@ -102,8 +92,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   decline_reason TEXT,
   dispute_reason TEXT,
   payment_reference TEXT,
-  -- Dispute review by the admin team. status_before_dispute is restored if the
-  -- worker is favoured or the dispute is dismissed; a customer win cancels the booking.
+  -- Dispute review: the status to restore if the worker is favoured, plus the admin outcome.
   status_before_dispute TEXT,
   dispute_outcome TEXT CHECK (dispute_outcome IN ('CUSTOMER', 'WORKER', 'DISMISSED')),
   dispute_note TEXT,

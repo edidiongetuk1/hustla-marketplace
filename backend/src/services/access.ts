@@ -1,33 +1,33 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "../db/adapter.js";
 import type { BookingRow, UserRow, WorkerRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
 
-export function workerOf(db: DatabaseSync, user: UserRow): WorkerRow | null {
-  const row = db.prepare("SELECT * FROM workers WHERE user_id = ?").get(user.id) as WorkerRow | undefined;
+export async function workerOf(db: Db, user: UserRow): Promise<WorkerRow | null> {
+  const row = await db.get<WorkerRow>("SELECT * FROM workers WHERE user_id = ?", [user.id]);
   return row ?? null;
 }
 
-export function getWorker(db: DatabaseSync, id: string): WorkerRow | null {
-  const row = db.prepare("SELECT * FROM workers WHERE id = ?").get(id) as WorkerRow | undefined;
+export async function getWorker(db: Db, id: string): Promise<WorkerRow | null> {
+  const row = await db.get<WorkerRow>("SELECT * FROM workers WHERE id = ?", [id]);
   return row ?? null;
 }
 
-export function requireWorker(db: DatabaseSync, user: UserRow): WorkerRow {
-  const worker = workerOf(db, user);
+export async function requireWorker(db: Db, user: UserRow): Promise<WorkerRow> {
+  const worker = await workerOf(db, user);
   if (user.role !== "WORKER" || !worker) {
     fail("This area is only available to worker accounts.", "FORBIDDEN", 403);
   }
   return worker;
 }
 
-export function participantBooking(
-  db: DatabaseSync,
+export async function participantBooking(
+  db: Db,
   user: UserRow,
   id: string
-): { booking: BookingRow; worker: WorkerRow } {
-  const booking = db.prepare("SELECT * FROM bookings WHERE id = ?").get(id) as BookingRow | undefined;
+): Promise<{ booking: BookingRow; worker: WorkerRow }> {
+  const booking = await db.get<BookingRow>("SELECT * FROM bookings WHERE id = ?", [id]);
   if (!booking) fail("We couldn't find that booking.", "NOT_FOUND", 404);
-  const worker = getWorker(db, booking.worker_id);
+  const worker = await getWorker(db, booking.worker_id);
   if (!worker) fail("We couldn't find that booking.", "NOT_FOUND", 404);
   const isCustomer = booking.customer_id === user.id;
   const isWorker = worker.user_id === user.id;

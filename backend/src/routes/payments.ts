@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { AppContext } from "../context.js";
 import { commissionFor, payoutFor } from "../domain/money.js";
 import type { BookingRow, PaymentRow } from "../domain/types.js";
-import { inTransaction, nextSeq } from "../lib/db.js";
+import { nextSeq } from "../lib/db.js";
 import { fail } from "../lib/errors.js";
 import { bodyOf, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
@@ -20,7 +20,7 @@ export function paymentsRouter(ctx: AppContext): Router {
   // and returns the checkout URL from the active payment provider.
   router.post("/initiate", async (req, res) => {
     const user = authed(req);
-    const { booking } = participantBooking(db, user, str(bodyOf(req).bookingId));
+    const { booking } = await participantBooking(db, user, str(bodyOf(req).bookingId));
     if (booking.customer_id !== user.id) fail("Only the customer can pay for this booking.", "FORBIDDEN", 403);
     if (booking.status !== "COMPLETED") {
       fail("Payment opens once the worker marks the job complete.", "INVALID_STATE", 409);
@@ -28,22 +28,21 @@ export function paymentsRouter(ctx: AppContext): Router {
     if (booking.agreed_price == null) fail("No agreed price on this booking.", "INVALID_STATE", 409);
     const price = booking.agreed_price;
 
-    let payment = db
-      .prepare(
-        "SELECT * FROM payments WHERE booking_id = ? AND status = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT 1"
-      )
-      .get(booking.id) as PaymentRow | undefined;
+    let payment = await db.get<PaymentRow>(
+      "SELECT * FROM payments WHERE booking_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
+      [booking.id]
+    );
 
     // Paystack references are single-use per attempt, so each new initiate retires the
     // previous pending row and creates a fresh reference.
     if (payment && ctx.payments.name !== "mock") {
-      db.prepare("UPDATE payments SET status = 'abandoned' WHERE reference = ?").run(payment.reference);
+      await db.run("UPDATE payments SET status = 'abandoned' WHERE reference = ?", [payment.reference]);
       payment = undefined;
     }
 
     if (!payment) {
-      payment = inTransaction(db, () => {
-        const seq = nextSeq(db);
+      payment = await db.transaction(async (tx) => {
+        const seq = await nextSeq(tx);
         const row: PaymentRow = {
           reference: `PAY-${seq}`,
           booking_id: booking.id,
@@ -55,19 +54,20 @@ export function paymentsRouter(ctx: AppContext): Router {
           created_at: nowIso(),
           paid_at: null,
         };
-        db.prepare(
+        await tx.run(
           `INSERT INTO payments (reference, booking_id, amount, commission, payout, status, provider, created_at, paid_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          row.reference,
-          row.booking_id,
-          row.amount,
-          row.commission,
-          row.payout,
-          row.status,
-          row.provider,
-          row.created_at,
-          row.paid_at
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            row.reference,
+            row.booking_id,
+            row.amount,
+            row.commission,
+            row.payout,
+            row.status,
+            row.provider,
+            row.created_at,
+            row.paid_at,
+          ]
         );
         return row;
       });
@@ -89,10 +89,10 @@ export function paymentsRouter(ctx: AppContext): Router {
     const user = authed(req);
     const reference = str(bodyOf(req).reference).trim();
     const payment = reference
-      ? (db.prepare("SELECT * FROM payments WHERE reference = ?").get(reference) as PaymentRow | undefined)
+      ? await db.get<PaymentRow>("SELECT * FROM payments WHERE reference = ?", [reference])
       : undefined;
     if (!payment) fail("We couldn't find that payment reference.", "NOT_FOUND", 404);
-    const { booking } = participantBooking(db, user, payment.booking_id);
+    const { booking } = await participantBooking(db, user, payment.booking_id);
     if (booking.customer_id !== user.id) {
       fail("Only the customer can confirm this payment.", "FORBIDDEN", 403);
     }
@@ -109,16 +109,17 @@ export function paymentsRouter(ctx: AppContext): Router {
         fail("That payment didn't go through. Please try again.", "PAYMENT_FAILED", 409);
       }
       const now = nowIso();
-      inTransaction(db, () => {
-        db.prepare("UPDATE payments SET status = 'paid', paid_at = ? WHERE reference = ?").run(now, reference);
-        db.prepare(
-          "UPDATE bookings SET status = 'PAID', paid_at = ?, payment_reference = ?, updated_at = ? WHERE id = ?"
-        ).run(now, reference, now, booking.id);
+      await db.transaction(async (tx) => {
+        await tx.run("UPDATE payments SET status = 'paid', paid_at = ? WHERE reference = ?", [now, reference]);
+        await tx.run(
+          "UPDATE bookings SET status = 'PAID', paid_at = ?, payment_reference = ?, updated_at = ? WHERE id = ?",
+          [now, reference, now, booking.id]
+        );
       });
     }
 
-    const fresh = db.prepare("SELECT * FROM bookings WHERE id = ?").get(booking.id) as unknown as BookingRow;
-    res.json(toBookingView(db, fresh, user));
+    const fresh = (await db.get<BookingRow>("SELECT * FROM bookings WHERE id = ?", [booking.id])) as BookingRow;
+    res.json(await toBookingView(db, fresh, user));
   });
 
   return router;

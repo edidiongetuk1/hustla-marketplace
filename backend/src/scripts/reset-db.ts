@@ -6,6 +6,14 @@ import { loadConfig } from "../config.js";
 
 const config = loadConfig();
 
+if (config.databaseUrl) {
+  console.error(
+    "DATABASE_URL is set, so the API uses a hosted PostgreSQL database. db:reset only clears the local SQLite\n" +
+      "database and uploads; unset DATABASE_URL to reset local data."
+  );
+  process.exit(1);
+}
+
 function removeFile(filePath: string): void {
   for (const suffix of ["", "-wal", "-shm"]) {
     const target = `${filePath}${suffix}`;

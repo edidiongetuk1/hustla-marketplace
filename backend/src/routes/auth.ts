@@ -5,7 +5,7 @@ import { isValidNgPhone, normalizePhone } from "../domain/format.js";
 import { pickAvatarColor } from "../domain/trades.js";
 import type { OtpRow, Role, UserRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
-import { inTransaction, nextSeq } from "../lib/db.js";
+import { nextSeq } from "../lib/db.js";
 import { signAuthToken, signSignupToken, verifySignupToken } from "../lib/jwt.js";
 import { bodyOf, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
@@ -38,7 +38,7 @@ export function authRouter(ctx: AppContext): Router {
     if (!isValidNgPhone(rawPhone)) fail(PHONE_ERROR);
     const phone = normalizePhone(rawPhone);
     const now = Date.now();
-    const existing = db.prepare("SELECT * FROM otp_codes WHERE phone = ?").get(phone) as OtpRow | undefined;
+    const existing = await db.get<OtpRow>("SELECT * FROM otp_codes WHERE phone = ?", [phone]);
 
     // Resend throttling applies to real SMS delivery. The dev code is fixed and free.
     if (!config.otp.devCode && existing && now - existing.last_sent_at < config.otp.resendCooldownSeconds * 1000) {
@@ -53,15 +53,16 @@ export function authRouter(ctx: AppContext): Router {
       fail("We couldn't send your code right now. Please try again.", "SMS_FAILED", 502);
     }
 
-    db.prepare(
+    await db.run(
       `INSERT INTO otp_codes (phone, code_hash, expires_at, attempts, last_sent_at)
        VALUES (?, ?, ?, 0, ?)
        ON CONFLICT(phone) DO UPDATE SET
          code_hash = excluded.code_hash,
          expires_at = excluded.expires_at,
          attempts = 0,
-         last_sent_at = excluded.last_sent_at`
-    ).run(phone, hashOtp(config.jwtSecret, phone, code), now + config.otp.expiresInSeconds * 1000, now);
+         last_sent_at = excluded.last_sent_at`,
+      [phone, hashOtp(config.jwtSecret, phone, code), now + config.otp.expiresInSeconds * 1000, now]
+    );
 
     res.json({
       sent: true,
@@ -70,7 +71,7 @@ export function authRouter(ctx: AppContext): Router {
     });
   });
 
-  router.post("/otp/verify", (req, res) => {
+  router.post("/otp/verify", async (req, res) => {
     const body = bodyOf(req);
     const rawPhone = str(body.phone);
     if (!isValidNgPhone(rawPhone)) fail(PHONE_ERROR);
@@ -80,24 +81,24 @@ export function authRouter(ctx: AppContext): Router {
     if (config.otp.devCode) {
       if (code !== config.otp.devCode) fail(OTP_ERROR, "INVALID_OTP");
     } else {
-      const row = db.prepare("SELECT * FROM otp_codes WHERE phone = ?").get(phone) as OtpRow | undefined;
+      const row = await db.get<OtpRow>("SELECT * FROM otp_codes WHERE phone = ?", [phone]);
       if (!row) fail("Request a code before continuing.", "OTP_REQUIRED");
       if (Date.now() > row.expires_at) {
-        db.prepare("DELETE FROM otp_codes WHERE phone = ?").run(phone);
+        await db.run("DELETE FROM otp_codes WHERE phone = ?", [phone]);
         fail("That code has expired. Request a new one.", "OTP_EXPIRED");
       }
       if (row.attempts >= config.otp.maxAttempts) {
         fail("Too many incorrect attempts. Request a new code.", "TOO_MANY_ATTEMPTS", 429);
       }
       if (!safeEqualHex(row.code_hash, hashOtp(config.jwtSecret, phone, code))) {
-        db.prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE phone = ?").run(phone);
+        await db.run("UPDATE otp_codes SET attempts = attempts + 1 WHERE phone = ?", [phone]);
         fail(OTP_ERROR, "INVALID_OTP");
       }
       // One-time use.
-      db.prepare("DELETE FROM otp_codes WHERE phone = ?").run(phone);
+      await db.run("DELETE FROM otp_codes WHERE phone = ?", [phone]);
     }
 
-    const user = db.prepare("SELECT * FROM users WHERE phone = ?").get(phone) as UserRow | undefined;
+    const user = await db.get<UserRow>("SELECT * FROM users WHERE phone = ?", [phone]);
     if (user) {
       res.json({ status: "AUTHENTICATED", token: signAuthToken(config, user.id), user: userToJson(user) });
       return;
@@ -105,7 +106,7 @@ export function authRouter(ctx: AppContext): Router {
     res.json({ status: "NEEDS_PROFILE", signupToken: signSignupToken(config, phone) });
   });
 
-  router.post("/signup/complete", (req, res) => {
+  router.post("/signup/complete", async (req, res) => {
     const body = bodyOf(req);
     const phone = verifySignupToken(config, str(body.signupToken));
     const name = str(body.name).trim();
@@ -115,31 +116,32 @@ export function authRouter(ctx: AppContext): Router {
       fail("Choose whether you want to hire or find work.");
     }
 
-    const existing = db.prepare("SELECT * FROM users WHERE phone = ?").get(phone) as UserRow | undefined;
+    const existing = await db.get<UserRow>("SELECT * FROM users WHERE phone = ?", [phone]);
     if (existing) {
       res.json({ token: signAuthToken(config, existing.id), user: userToJson(existing) });
       return;
     }
 
-    const user = inTransaction(db, () => {
-      const seq = nextSeq(db);
+    const user = await db.transaction(async (tx) => {
+      const seq = await nextSeq(tx);
       const createdAt = nowIso();
       const row: UserRow = { id: `u_${seq}`, name, phone, role: role as Role, created_at: createdAt };
-      db.prepare("INSERT INTO users (id, name, phone, role, created_at) VALUES (?, ?, ?, ?, ?)").run(
+      await tx.run("INSERT INTO users (id, name, phone, role, created_at) VALUES (?, ?, ?, ?, ?)", [
         row.id,
         row.name,
         row.phone,
         row.role,
-        row.created_at
-      );
+        row.created_at,
+      ]);
       if (role === "WORKER") {
         // Placeholder worker row until onboarding fills in trade, area, rate and portfolio.
-        db.prepare(
+        await tx.run(
           `INSERT INTO workers (
              id, user_id, name, trade_id, bio, area, lat, lng, rate_from, available, photo_url, avatar_color,
              portfolio, member_since, verification_status, verification_note, onboarding_complete, jobs_completed_base
-           ) VALUES (?, ?, ?, 'plumber', '', '', 0, 0, 0, 1, NULL, ?, '[]', ?, 'UNVERIFIED', NULL, 0, 0)`
-        ).run(`wk_${seq}`, row.id, name, pickAvatarColor(seq), createdAt);
+           ) VALUES (?, ?, ?, 'plumber', '', '', 0, 0, 0, TRUE, NULL, ?, '[]', ?, 'UNVERIFIED', NULL, FALSE, 0)`,
+          [`wk_${seq}`, row.id, name, pickAvatarColor(seq), createdAt]
+        );
       }
       return row;
     });
@@ -147,10 +149,10 @@ export function authRouter(ctx: AppContext): Router {
     res.json({ token: signAuthToken(config, user.id), user: userToJson(user) });
   });
 
-  router.get("/me", requireAuth(config, db), (req, res) => {
+  router.get("/me", requireAuth(config, db), async (req, res) => {
     const user = authed(req);
-    const worker = workerOf(db, user);
-    res.json({ user: userToJson(user), workerProfile: worker ? toWorkerMe(db, worker) : null });
+    const worker = await workerOf(db, user);
+    res.json({ user: userToJson(user), workerProfile: worker ? await toWorkerMe(db, worker) : null });
   });
 
   return router;
@@ -160,19 +162,19 @@ export function meRouter(ctx: AppContext): Router {
   const router = Router();
   const { db, config } = ctx;
 
-  router.patch("/", requireAuth(config, db), (req, res) => {
+  router.patch("/", requireAuth(config, db), async (req, res) => {
     const user = authed(req);
     const body = bodyOf(req);
     if (body.name !== undefined) {
       const name = str(body.name).trim();
       if (name.length < 2) fail("Please enter your full name.");
-      inTransaction(db, () => {
-        db.prepare("UPDATE users SET name = ? WHERE id = ?").run(name, user.id);
-        db.prepare("UPDATE workers SET name = ? WHERE user_id = ?").run(name, user.id);
+      await db.transaction(async (tx) => {
+        await tx.run("UPDATE users SET name = ? WHERE id = ?", [name, user.id]);
+        await tx.run("UPDATE workers SET name = ? WHERE user_id = ?", [name, user.id]);
       });
     }
-    const updated = db.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as unknown as UserRow;
-    res.json(userToJson(updated));
+    const updated = await db.get<UserRow>("SELECT * FROM users WHERE id = ?", [user.id]);
+    res.json(userToJson(updated as UserRow));
   });
 
   return router;

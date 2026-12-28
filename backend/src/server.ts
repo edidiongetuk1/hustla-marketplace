@@ -2,11 +2,11 @@ import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 
 const config = loadConfig();
-const { app, ctx } = createApp(config);
+const { app, ctx } = await createApp(config);
 
 const server = app.listen(config.port, () => {
   console.log(`Hustla API listening on http://localhost:${config.port}`);
-  console.log(`  env=${config.nodeEnv}  db=${config.databasePath}`);
+  console.log(`  env=${config.nodeEnv}  db=${ctx.db.dialect}${config.databaseUrl ? " (DATABASE_URL)" : ` (${config.databasePath})`}  storage=${ctx.storage.name}`);
   console.log(
     `  sms=${ctx.sms.name}  idVerification=${ctx.idVerification.name}  payments=${ctx.payments.name}  demoApprove=${config.allowDemoApprove}`
   );
@@ -17,9 +17,9 @@ const server = app.listen(config.port, () => {
 
 function shutdown(signal: string): void {
   console.log(`\n${signal} received — shutting down.`);
-  server.close(() => {
+  server.close(async () => {
     try {
-      ctx.db.close();
+      await ctx.db.close();
     } catch {
       // already closed
     }

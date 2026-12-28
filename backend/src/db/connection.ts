@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Config } from "../config.js";
+import type { Db } from "./adapter.js";
+import { openPostgres } from "./postgres.js";
 import { SCHEMA_SQL } from "./schema.js";
+import { SqliteDb } from "./sqlite.js";
 
 // Columns added after local databases already existed. `CREATE TABLE IF NOT EXISTS` does not
 // touch existing tables, so older SQLite files get these via ALTER TABLE on startup.
@@ -26,7 +30,7 @@ function applyColumnMigrations(db: DatabaseSync): void {
   }
 }
 
-export function openDatabase(databasePath: string): DatabaseSync {
+export function openSqlite(databasePath: string): SqliteDb {
   if (databasePath !== ":memory:") {
     fs.mkdirSync(path.dirname(databasePath), { recursive: true });
   }
@@ -38,5 +42,14 @@ export function openDatabase(databasePath: string): DatabaseSync {
   }
   db.exec(SCHEMA_SQL);
   applyColumnMigrations(db);
-  return db;
+  return new SqliteDb(db);
+}
+
+// DATABASE_URL (PostgreSQL, e.g. Supabase) wins when set; otherwise the local SQLite file.
+export async function openDatabase(config: Config): Promise<Db> {
+  if (config.databaseUrl) {
+    const schemaSql = fs.readFileSync(path.join(config.backendRoot, "db", "schema.sql"), "utf8");
+    return openPostgres(config.databaseUrl, schemaSql);
+  }
+  return openSqlite(config.databasePath);
 }

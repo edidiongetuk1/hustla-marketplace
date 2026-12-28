@@ -29,16 +29,18 @@ export function uploadsRouter(ctx: AppContext): Router {
         next(new ApiError("Choose an image to upload.", "UPLOAD_FAILED", 400));
         return;
       }
-      try {
-        const purpose = typeof req.body?.purpose === "string" ? req.body.purpose : "portfolio";
-        const stored =
-          purpose === "id"
-            ? ctx.storage.savePrivateImage(file.buffer, file.mimetype)
-            : ctx.storage.saveImage(file.buffer, file.mimetype);
-        res.json({ url: stored.url });
-      } catch (error) {
-        next(error);
-      }
+      void (async () => {
+        try {
+          const purpose = typeof req.body?.purpose === "string" ? req.body.purpose : "portfolio";
+          const stored =
+            purpose === "id"
+              ? await ctx.storage.savePrivateImage(file.buffer, file.mimetype)
+              : await ctx.storage.saveImage(file.buffer, file.mimetype);
+          res.json({ url: stored.url });
+        } catch (error) {
+          next(error);
+        }
+      })();
     });
   });
 

@@ -9,7 +9,7 @@ import { ApiError } from "./lib/errors.js";
 import { createIdVerificationProvider } from "./providers/id-verification.js";
 import { createPaymentProvider } from "./providers/payments.js";
 import { createSmsProvider } from "./providers/sms.js";
-import { LocalStorage } from "./providers/storage.js";
+import { createStorage } from "./providers/storage.js";
 import { authRouter, meRouter } from "./routes/auth.js";
 import { adminRouter } from "./routes/admin.js";
 import { bookingsRouter } from "./routes/bookings.js";
@@ -23,11 +23,11 @@ export interface HustlaApp {
   ctx: AppContext;
 }
 
-export function createContext(config: Config): AppContext {
-  const db = openDatabase(config.databasePath);
-  seedIfEmpty(db);
-  const storage = new LocalStorage(config.uploadDir, config.publicUrl);
-  storage.ensureDir();
+export async function createContext(config: Config): Promise<AppContext> {
+  const db = await openDatabase(config);
+  await seedIfEmpty(db);
+  const storage = createStorage(config);
+  await storage.ensure();
   return {
     config,
     db,
@@ -72,14 +72,14 @@ function errorHandler(config: Config) {
   };
 }
 
-export function createApp(config: Config = loadConfig()): HustlaApp {
-  const ctx = createContext(config);
+export async function createApp(config: Config = loadConfig()): Promise<HustlaApp> {
+  const ctx = await createContext(config);
   const app = express();
   app.disable("x-powered-by");
   app.use(cors({ origin: config.corsOrigins }));
   app.use(express.json({ limit: "1mb" }));
 
-  // Public uploads only. ID documents live in a separate private directory and are never served.
+  // Public uploads only. ID documents live in a separate private directory/bucket and are never served.
   app.use(
     "/uploads",
     express.static(config.uploadDir, { index: false, dotfiles: "ignore", fallthrough: true, maxAge: "7d" })
@@ -94,6 +94,8 @@ export function createApp(config: Config = loadConfig()): HustlaApp {
         sms: ctx.sms.name,
         idVerification: ctx.idVerification.name,
         payments: ctx.payments.name,
+        storage: ctx.storage.name,
+        database: ctx.db.dialect,
       },
       demoApprove: config.allowDemoApprove,
     });

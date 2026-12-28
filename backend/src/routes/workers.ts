@@ -3,7 +3,6 @@ import type { AppContext } from "../context.js";
 import { findArea, nearestArea, type AreaEntry } from "../domain/areas.js";
 import { getTrade, pickTileColor } from "../domain/trades.js";
 import type { IdType, PortfolioItem, SearchCenter, SearchSort, WorkerRow } from "../domain/types.js";
-import { inTransaction } from "../lib/db.js";
 import { fail } from "../lib/errors.js";
 import { bodyOf, queryStr, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
@@ -33,7 +32,7 @@ export function workersRouter(ctx: AppContext): Router {
 
   // --- Public: search verified workers by trade and area/location ---
 
-  router.get("/search", (req, res) => {
+  router.get("/search", async (req, res) => {
     const tradeId = queryStr(req.query.tradeId);
     const areaRaw = queryStr(req.query.area).trim();
     const latRaw = queryStr(req.query.lat);
@@ -67,12 +66,13 @@ export function workersRouter(ctx: AppContext): Router {
     }
 
     // Only verified, fully onboarded, non-suspended workers are ever discoverable.
-    const rows = db
-      .prepare(
-        "SELECT * FROM workers WHERE verification_status = 'VERIFIED' AND onboarding_complete = 1 AND suspended = 0 AND trade_id = ?"
-      )
-      .all(tradeId) as unknown as WorkerRow[];
-    const list = rows.map((worker) => toSummary(db, worker, center as { lat: number; lng: number }));
+    const rows = await db.all<WorkerRow>(
+      "SELECT * FROM workers WHERE verification_status = 'VERIFIED' AND onboarding_complete AND NOT suspended AND trade_id = ?",
+      [tradeId]
+    );
+    const list = await Promise.all(
+      rows.map((worker) => toSummary(db, worker, center as { lat: number; lng: number }))
+    );
 
     list.sort((a, b) => {
       const da = a.distanceKm ?? Infinity;
@@ -95,13 +95,13 @@ export function workersRouter(ctx: AppContext): Router {
 
   // --- Worker account. Registered before "/:id" so the literal "/me" paths win. ---
 
-  router.get("/me", requireAuth(config, db), (req, res) => {
-    const worker = requireWorker(db, authed(req));
-    res.json(toWorkerMe(db, worker));
+  router.get("/me", requireAuth(config, db), async (req, res) => {
+    const worker = await requireWorker(db, authed(req));
+    res.json(await toWorkerMe(db, worker));
   });
 
-  router.put("/me", requireAuth(config, db), (req, res) => {
-    const worker = requireWorker(db, authed(req));
+  router.put("/me", requireAuth(config, db), async (req, res) => {
+    const worker = await requireWorker(db, authed(req));
     const body = bodyOf(req);
 
     const tradeId = str(body.tradeId);
@@ -121,27 +121,28 @@ export function workersRouter(ctx: AppContext): Router {
     const photoUrl = typeof body.photoUrl === "string" && body.photoUrl ? body.photoUrl : null;
     const portfolio = normalizePortfolio(body.portfolio, worker.id);
 
-    db.prepare(
+    await db.run(
       `UPDATE workers
-       SET trade_id = ?, bio = ?, area = ?, lat = ?, lng = ?, rate_from = ?, photo_url = ?, portfolio = ?, onboarding_complete = 1
-       WHERE id = ?`
-    ).run(tradeId, bio, area, lat, lng, Math.round(rate), photoUrl, JSON.stringify(portfolio), worker.id);
+       SET trade_id = ?, bio = ?, area = ?, lat = ?, lng = ?, rate_from = ?, photo_url = ?, portfolio = ?, onboarding_complete = TRUE
+       WHERE id = ?`,
+      [tradeId, bio, area, lat, lng, Math.round(rate), photoUrl, JSON.stringify(portfolio), worker.id]
+    );
 
-    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
   });
 
-  router.patch("/me/availability", requireAuth(config, db), (req, res) => {
-    const worker = requireWorker(db, authed(req));
+  router.patch("/me/availability", requireAuth(config, db), async (req, res) => {
+    const worker = await requireWorker(db, authed(req));
     const available = Boolean(bodyOf(req).available);
-    db.prepare("UPDATE workers SET available = ? WHERE id = ?").run(available ? 1 : 0, worker.id);
-    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+    await db.run("UPDATE workers SET available = ? WHERE id = ?", [available, worker.id]);
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
   });
 
   // ID verification. NDPA/GAID privacy: the raw ID number is passed to the verification
   // provider in memory only and is never written to the database or logs. The uploaded
   // ID photo is deleted as soon as a final decision (verified/rejected) is recorded.
   router.post("/me/verification", requireAuth(config, db), async (req, res) => {
-    const worker = requireWorker(db, authed(req));
+    const worker = await requireWorker(db, authed(req));
     if (worker.onboarding_complete !== 1) fail("Finish your profile before submitting your ID.");
     const body = bodyOf(req);
 
@@ -158,62 +159,66 @@ export function workersRouter(ctx: AppContext): Router {
     const now = nowIso();
     // Only our own stored uploads are tracked for deletion; external URLs are ignored.
     const docRef = storage.parseUploadUrl(documentUrl)?.ref ?? null;
-    const previousPending = db
-      .prepare("SELECT id, document_ref FROM verifications WHERE worker_id = ? AND status = 'PENDING'")
-      .all(worker.id) as unknown as Array<{ id: number; document_ref: string | null }>;
+    const previousPending = await db.all<{ id: number; document_ref: string | null }>(
+      "SELECT id, document_ref FROM verifications WHERE worker_id = ? AND status = 'PENDING'",
+      [worker.id]
+    );
 
-    inTransaction(db, () => {
-      db.prepare("DELETE FROM verifications WHERE worker_id = ? AND status = 'PENDING'").run(worker.id);
-      db.prepare(
+    await db.transaction(async (tx) => {
+      await tx.run("DELETE FROM verifications WHERE worker_id = ? AND status = 'PENDING'", [worker.id]);
+      await tx.run(
         `INSERT INTO verifications (worker_id, id_type, status, note, document_ref, created_at, reviewed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(worker.id, idType, result.status, result.note, final ? null : docRef, now, final ? now : null);
-      db.prepare("UPDATE workers SET verification_status = ?, verification_note = ? WHERE id = ?").run(
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [worker.id, idType, result.status, result.note, final ? null : docRef, now, final ? now : null]
+      );
+      await tx.run("UPDATE workers SET verification_status = ?, verification_note = ? WHERE id = ?", [
         result.status,
         result.note,
-        worker.id
-      );
+        worker.id,
+      ]);
     });
 
     for (const row of previousPending) {
-      if (row.document_ref && row.document_ref !== docRef) storage.removeRef(row.document_ref);
+      if (row.document_ref && row.document_ref !== docRef) await storage.removeRef(row.document_ref);
     }
-    if (final && docRef) storage.removeRef(docRef);
+    if (final && docRef) await storage.removeRef(docRef);
 
-    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
   });
 
   // Development / demo shortcut: approves the worker without a human reviewer.
   // Disabled by default in production (ALLOW_DEMO_APPROVE).
-  router.post("/me/demo-approve", requireAuth(config, db), (req, res) => {
+  router.post("/me/demo-approve", requireAuth(config, db), async (req, res) => {
     if (!config.allowDemoApprove) fail("We couldn't find that.", "NOT_FOUND", 404);
-    const worker = requireWorker(db, authed(req));
+    const worker = await requireWorker(db, authed(req));
     const now = nowIso();
-    const pending = db
-      .prepare("SELECT id, document_ref FROM verifications WHERE worker_id = ? AND status = 'PENDING'")
-      .all(worker.id) as unknown as Array<{ id: number; document_ref: string | null }>;
+    const pending = await db.all<{ id: number; document_ref: string | null }>(
+      "SELECT id, document_ref FROM verifications WHERE worker_id = ? AND status = 'PENDING'",
+      [worker.id]
+    );
 
-    inTransaction(db, () => {
-      db.prepare(
+    await db.transaction(async (tx) => {
+      await tx.run(
         `UPDATE verifications SET status = 'VERIFIED', note = NULL, document_ref = NULL, reviewed_at = ?
-         WHERE worker_id = ? AND status = 'PENDING'`
-      ).run(now, worker.id);
-      db.prepare("UPDATE workers SET verification_status = 'VERIFIED', verification_note = NULL WHERE id = ?").run(
-        worker.id
+         WHERE worker_id = ? AND status = 'PENDING'`,
+        [now, worker.id]
       );
+      await tx.run("UPDATE workers SET verification_status = 'VERIFIED', verification_note = NULL WHERE id = ?", [
+        worker.id,
+      ]);
     });
 
     for (const row of pending) {
-      storage.removeRef(row.document_ref);
+      await storage.removeRef(row.document_ref);
     }
 
-    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
   });
 
   // --- Public: a verified worker's profile ---
 
-  router.get("/:id", (req, res) => {
-    const worker = getWorker(db, String(req.params.id));
+  router.get("/:id", async (req, res) => {
+    const worker = await getWorker(db, String(req.params.id));
     if (
       !worker ||
       worker.verification_status !== "VERIFIED" ||
@@ -222,7 +227,7 @@ export function workersRouter(ctx: AppContext): Router {
     ) {
       fail("We couldn't find that worker.", "NOT_FOUND", 404);
     }
-    res.json(toWorkerProfile(db, worker));
+    res.json(await toWorkerProfile(db, worker));
   });
 
   return router;

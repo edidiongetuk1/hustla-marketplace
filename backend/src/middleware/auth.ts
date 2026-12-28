@@ -1,6 +1,6 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { NextFunction, Request, Response } from "express";
 import type { Config } from "../config.js";
+import type { Db } from "../db/adapter.js";
 import type { UserRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
 import { verifyAdminToken, verifyAuthToken } from "../lib/jwt.js";
@@ -15,8 +15,8 @@ declare global {
   }
 }
 
-export function requireAuth(config: Config, db: DatabaseSync) {
-  return (req: Request, _res: Response, next: NextFunction): void => {
+export function requireAuth(config: Config, db: Db) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     const header = req.headers.authorization;
     if (!header || !header.startsWith("Bearer ")) {
       fail("Please log in to continue.", "UNAUTHORIZED", 401);
@@ -25,7 +25,7 @@ export function requireAuth(config: Config, db: DatabaseSync) {
     if (!token) fail("Please log in to continue.", "UNAUTHORIZED", 401);
     const userId = verifyAuthToken(config, token);
     if (!userId) fail("Your session has expired. Please log in again.", "UNAUTHORIZED", 401);
-    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow | undefined;
+    const user = await db.get<UserRow>("SELECT * FROM users WHERE id = ?", [userId]);
     if (!user) fail("Your session has expired. Please log in again.", "UNAUTHORIZED", 401);
     req.user = user;
     next();

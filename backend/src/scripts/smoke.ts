@@ -7,34 +7,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createApp } from "../app.js";
+import { fileURLToPath } from "node:url";
+import { createApp, type HustlaApp } from "../app.js";
 import { loadConfig, type Config } from "../config.js";
 import { payoutFor } from "../domain/money.js";
 
 const PORT = 4319;
 const BASE = `http://127.0.0.1:${PORT}`;
 const OTP = "123456";
-
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hustla-smoke-"));
-const base = loadConfig();
-const config: Config = {
-  ...base,
-  nodeEnv: "test",
-  isProduction: false,
-  port: PORT,
-  databasePath: path.join(tmpDir, "smoke.db"),
-  uploadDir: path.join(tmpDir, "uploads"),
-  publicUrl: BASE,
-  frontendUrl: "http://localhost:3000",
-  allowDemoApprove: true,
-  admin: { email: "admin@hustla.ng", password: "smoke-admin-pass" },
-  otp: { ...base.otp, provider: "console", devCode: OTP, termiiApiKey: "" },
-  idVerification: { provider: "manual" },
-  payments: { ...base.payments, provider: "mock" },
-};
-
-const { app, ctx } = createApp(config);
-const server = app.listen(PORT);
 
 interface ApiResponse {
   status: number;
@@ -108,8 +88,41 @@ async function login(phone: string): Promise<string> {
   return ver.body.token as string;
 }
 
-async function run(): Promise<void> {
-  console.log(`Hustla API smoke test against ${BASE}\n`);
+// Runs the full contract test against a fresh database. By default that is a throwaway
+// SQLite file + local upload directory; smoke-pg.ts passes a PostgreSQL DATABASE_URL.
+export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hustla-smoke-"));
+  const base = loadConfig();
+  const config: Config = {
+    ...base,
+    nodeEnv: "test",
+    isProduction: false,
+    port: PORT,
+    databaseUrl: "",
+    databasePath: path.join(tmpDir, "smoke.db"),
+    uploadDir: path.join(tmpDir, "uploads"),
+    publicUrl: BASE,
+    frontendUrl: "http://localhost:3000",
+    allowDemoApprove: true,
+    admin: { email: "admin@hustla.ng", password: "smoke-admin-pass" },
+    otp: { ...base.otp, provider: "console", devCode: OTP, termiiApiKey: "" },
+    idVerification: { provider: "manual" },
+    payments: { ...base.payments, provider: "mock" },
+    storage: {
+      provider: "local",
+      supabaseUrl: "",
+      supabaseServiceRoleKey: "",
+      publicBucket: "hustla-public",
+      privateBucket: "hustla-private",
+    },
+    ...overrides,
+  };
+
+  step = 0;
+  const { app, ctx }: HustlaApp = await createApp(config);
+  const server = app.listen(PORT);
+  try {
+  console.log(`Hustla API smoke test against ${BASE} (${ctx.db.dialect} database)\n`);
 
   // --- Health ---
   const health = await api("GET", "/api/health");
@@ -392,9 +405,10 @@ async function run(): Promise<void> {
   assert.equal(paidAgain.status, 200);
   assert.equal(paidAgain.body.status, "PAID");
 
-  const paymentRow = ctx.db
-    .prepare("SELECT * FROM payments WHERE reference = ?")
-    .get(init.body.reference) as { status: string; amount: number; commission: number; payout: number };
+  const paymentRow = (await ctx.db.get<{ status: string; amount: number; commission: number; payout: number }>(
+    "SELECT * FROM payments WHERE reference = ?",
+    [init.body.reference]
+  ))!;
   assert.equal(paymentRow.status, "paid");
   assert.equal(paymentRow.amount, 10000);
   assert.equal(paymentRow.commission, 1000);
@@ -439,9 +453,9 @@ async function run(): Promise<void> {
   // Worker stats reflect the paid job.
   const emekaMe = await api("GET", "/api/workers/me", { token: emekaToken });
   assert.equal(emekaMe.status, 200);
-  const paidRows = ctx.db
-    .prepare("SELECT agreed_price, paid_at FROM bookings WHERE worker_id = 'w1' AND paid_at IS NOT NULL")
-    .all() as unknown as { agreed_price: number; paid_at: string }[];
+  const paidRows = await ctx.db.all<{ agreed_price: number; paid_at: string }>(
+    "SELECT agreed_price, paid_at FROM bookings WHERE worker_id = 'w1' AND paid_at IS NOT NULL"
+  );
   const monthStart = new Date();
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
@@ -625,13 +639,12 @@ async function run(): Promise<void> {
   assert.equal(submitted.body.verificationNote, null);
   assert.ok(fs.existsSync(privatePath), "ID document kept only while manual review is pending");
 
-  const verificationColumns = (
-    ctx.db.prepare("PRAGMA table_info(verifications)").all() as unknown as Array<{ name: string }>
-  ).map((c) => c.name);
+  const verificationColumns = await ctx.db.columnNames("verifications");
   assert.ok(!verificationColumns.includes("id_number"), "raw ID number column must not exist");
-  const pendingRow = ctx.db
-    .prepare("SELECT * FROM verifications WHERE worker_id = (SELECT id FROM workers WHERE user_id = ?)")
-    .get(newSignup.body.user.id) as Record<string, unknown>;
+  const pendingRow = (await ctx.db.get<Record<string, unknown>>(
+    "SELECT * FROM verifications WHERE worker_id = (SELECT id FROM workers WHERE user_id = ?)",
+    [newSignup.body.user.id]
+  ))!;
   assert.equal(pendingRow.status, "PENDING");
   assert.equal(pendingRow.id_type, "NIN");
   assert.ok(String(pendingRow.document_ref).startsWith("private:"));
@@ -674,12 +687,10 @@ async function run(): Promise<void> {
   ok("admin login, admin-only token; user tokens rejected by admin endpoints and vice versa");
 
   // Overview stats mirror the database.
-  const paidTotals = ctx.db
-    .prepare(
-      `SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS collected, COALESCE(SUM(commission), 0) AS commission,
-              COALESCE(SUM(payout), 0) AS payouts FROM payments WHERE status = 'paid'`
-    )
-    .get() as { n: number; collected: number; commission: number; payouts: number };
+  const paidTotals = (await ctx.db.get<{ n: number; collected: number; commission: number; payouts: number }>(
+    `SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS collected, COALESCE(SUM(commission), 0) AS commission,
+            COALESCE(SUM(payout), 0) AS payouts FROM payments WHERE status = 'paid'`
+  ))!;
   const stats = await api("GET", "/api/admin/stats", { token: adminToken });
   assert.equal(stats.status, 200, JSON.stringify(stats.body));
   assert.equal(stats.body.pendingVerifications, 1);
@@ -846,11 +857,10 @@ async function run(): Promise<void> {
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
   assert.equal(approved.body.verificationStatus, "VERIFIED");
   assert.ok(!fs.existsSync(privatePath3), "ID document deleted once verification is decided");
-  const decidedRow = ctx.db
-    .prepare(
-      "SELECT * FROM verifications WHERE worker_id = (SELECT id FROM workers WHERE user_id = ?) ORDER BY id DESC LIMIT 1"
-    )
-    .get(newSignup.body.user.id) as Record<string, unknown>;
+  const decidedRow = (await ctx.db.get<Record<string, unknown>>(
+    "SELECT * FROM verifications WHERE worker_id = (SELECT id FROM workers WHERE user_id = ?) ORDER BY id DESC LIMIT 1",
+    [newSignup.body.user.id]
+  ))!;
   assert.equal(decidedRow.status, "VERIFIED");
   assert.equal(decidedRow.document_ref, null);
   assert.ok(decidedRow.reviewed_at);
@@ -865,15 +875,20 @@ async function run(): Promise<void> {
   assert.equal(found.distanceKm, 0);
   ok("demo-approve -> VERIFIED, ID document deleted, worker discoverable");
 
-  // Raw ID number must not appear anywhere in the SQLite files.
-  for (const suffix of ["", "-wal"]) {
-    const file = `${config.databasePath}${suffix}`;
-    if (fs.existsSync(file)) {
-      const bytes = fs.readFileSync(file);
-      assert.equal(bytes.includes(Buffer.from(RAW_ID)), false, `raw ID number leaked into ${path.basename(file)}`);
+  if (ctx.db.dialect === "sqlite") {
+    // Raw ID number must not appear anywhere in the SQLite files.
+    for (const suffix of ["", "-wal"]) {
+      const file = `${config.databasePath}${suffix}`;
+      if (fs.existsSync(file)) {
+        const bytes = fs.readFileSync(file);
+        assert.equal(bytes.includes(Buffer.from(RAW_ID)), false, `raw ID number leaked into ${path.basename(file)}`);
+      }
     }
+  } else {
+    const verifRows = await ctx.db.all("SELECT * FROM verifications");
+    assert.equal(JSON.stringify(verifRows).includes(RAW_ID), false, "raw ID number leaked into verifications");
   }
-  ok("database bytes contain no trace of the raw ID number");
+  ok("database contains no trace of the raw ID number");
 
   // Availability toggle.
   const unavailable = await api("PATCH", "/api/workers/me/availability", {
@@ -1109,20 +1124,10 @@ async function run(): Promise<void> {
   ok("malformed JSON returns BAD_REQUEST");
 
   console.log(`\nAll ${step} smoke checks passed.`);
-}
-
-run()
-  .then(() => {
-    server.close();
-    ctx.db.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    process.exit(0);
-  })
-  .catch((error) => {
-    console.error("\nSMOKE TEST FAILED:\n", error);
+  } finally {
     server.close();
     try {
-      ctx.db.close();
+      await ctx.db.close();
     } catch {
       // ignore
     }
@@ -1131,5 +1136,15 @@ run()
     } catch {
       // ignore
     }
-    process.exit(1);
-  });
+  }
+}
+
+const isMain = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  runSmoke()
+    .then(() => process.exit(0))
+    .catch((error) => {
+      console.error("\nSMOKE TEST FAILED:\n", error);
+      process.exit(1);
+    });
+}

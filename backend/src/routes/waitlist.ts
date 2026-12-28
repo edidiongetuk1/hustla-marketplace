@@ -5,15 +5,15 @@ import { fail } from "../lib/errors.js";
 import { bodyOf, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
 
-function positionOf(ctx: AppContext, id: number): number {
-  const row = ctx.db.prepare("SELECT COUNT(*) AS count FROM waitlist WHERE id <= ?").get(id) as { count: number };
-  return row.count;
+async function positionOf(ctx: AppContext, id: number): Promise<number> {
+  const row = await ctx.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM waitlist WHERE id <= ?", [id]);
+  return Number(row?.count ?? 0);
 }
 
 export function waitlistRouter(ctx: AppContext): Router {
   const router = Router();
 
-  router.post("/", (req, res) => {
+  router.post("/", async (req, res) => {
     const body = bodyOf(req);
     const name = str(body.name).trim();
     if (name.length < 2) fail("Please tell us your name.");
@@ -22,21 +22,20 @@ export function waitlistRouter(ctx: AppContext): Router {
     }
     const phone = normalizePhone(str(body.phone));
 
-    const existing = ctx.db.prepare("SELECT id FROM waitlist WHERE phone = ?").get(phone) as
-      | { id: number }
-      | undefined;
+    const existing = await ctx.db.get<{ id: number }>("SELECT id FROM waitlist WHERE phone = ?", [phone]);
     if (existing) {
-      res.json({ ok: true, position: positionOf(ctx, existing.id) });
+      res.json({ ok: true, position: await positionOf(ctx, existing.id) });
       return;
     }
 
     const role = str(body.role) === "WORKER" ? "WORKER" : "CUSTOMER";
     const area = str(body.area).trim() || null;
     const tradeId = str(body.tradeId).trim() || null;
-    const result = ctx.db
-      .prepare("INSERT INTO waitlist (name, phone, role, area, trade_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(name, phone, role, area, tradeId, nowIso());
-    res.json({ ok: true, position: positionOf(ctx, Number(result.lastInsertRowid)) });
+    const inserted = await ctx.db.get<{ id: number }>(
+      "INSERT INTO waitlist (name, phone, role, area, trade_id, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+      [name, phone, role, area, tradeId, nowIso()]
+    );
+    res.json({ ok: true, position: await positionOf(ctx, Number(inserted!.id)) });
   });
 
   return router;

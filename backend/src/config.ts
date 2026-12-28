@@ -1,16 +1,18 @@
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export type SmsProviderName = "console" | "termii";
 export type IdVerificationProviderName = "manual" | "auto";
 export type PaymentProviderName = "mock" | "paystack";
+export type StorageProviderName = "local" | "supabase";
 
 export interface Config {
   nodeEnv: string;
   isProduction: boolean;
   backendRoot: string;
   port: number;
+  // PostgreSQL connection string (e.g. Supabase). When empty the local SQLite file is used.
+  databaseUrl: string;
   databasePath: string;
   jwtSecret: string;
   frontendUrl: string;
@@ -19,6 +21,13 @@ export interface Config {
   corsOrigins: string[];
   uploadDir: string;
   maxUploadBytes: number;
+  storage: {
+    provider: StorageProviderName;
+    supabaseUrl: string;
+    supabaseServiceRoleKey: string;
+    publicBucket: string;
+    privateBucket: string;
+  };
   otp: {
     provider: SmsProviderName;
     devCode: string;
@@ -129,11 +138,26 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     throw new Error("ADMIN_EMAIL and ADMIN_PASSWORD (at least 8 characters) must be set in production.");
   }
 
+  const storage: Config["storage"] = {
+    provider: overrides.storage?.provider ?? (env("STORAGE_PROVIDER") === "supabase" ? "supabase" : "local"),
+    supabaseUrl: stripTrailingSlash(env("SUPABASE_URL") ?? ""),
+    supabaseServiceRoleKey: env("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    publicBucket: env("SUPABASE_PUBLIC_BUCKET") ?? "hustla-public",
+    privateBucket: env("SUPABASE_PRIVATE_BUCKET") ?? "hustla-private",
+    ...overrides.storage,
+  };
+  const supabaseUrl = stripTrailingSlash(storage.supabaseUrl);
+  storage.supabaseUrl = supabaseUrl;
+  if (storage.provider === "supabase" && (!supabaseUrl || !storage.supabaseServiceRoleKey)) {
+    throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when STORAGE_PROVIDER=supabase.");
+  }
+
   return {
     nodeEnv,
     isProduction,
     backendRoot: BACKEND_ROOT,
     port,
+    databaseUrl: overrides.databaseUrl ?? env("DATABASE_URL") ?? "",
     databasePath: overrides.databasePath ?? resolveFromRoot(env("DATABASE_PATH") ?? "./data/hustla.db"),
     jwtSecret: jwtSecret ?? "dev-only-secret-change-me-before-production",
     frontendUrl,
@@ -142,6 +166,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     corsOrigins,
     uploadDir: overrides.uploadDir ?? resolveFromRoot(env("UPLOAD_DIR") ?? "./data/uploads"),
     maxUploadBytes: Math.round((overrides.maxUploadBytes ?? intEnv("MAX_UPLOAD_MB", 3) * 1024 * 1024)),
+    storage,
     otp: {
       provider: smsProvider,
       devCode,
@@ -168,8 +193,4 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       password: adminPassword,
     },
   };
-}
-
-export function ensureUploadDir(config: Config): void {
-  fs.mkdirSync(config.uploadDir, { recursive: true });
 }
