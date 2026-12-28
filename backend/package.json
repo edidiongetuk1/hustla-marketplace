@@ -2,6 +2,7 @@
   "name": "hustla-backend",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Hustla API server: phone OTP auth, verified-worker search, booking lifecycle, Paystack payments with 10% commission split, ID verification and admin-ready moderation hooks.",
   "type": "module",
   "engines": {

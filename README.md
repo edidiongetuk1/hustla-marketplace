@@ -89,3 +89,7 @@ cd backend  && pnpm typecheck && pnpm smoke && pnpm build   # 31-check API contr
 cd frontend && npx tsc --noEmit && pnpm lint && pnpm build
 cd admin    && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 ```
+
+## License
+
+Open source under the [MIT License](LICENSE).
