@@ -18,8 +18,8 @@ Other scripts:
 | `pnpm dev` | Start with hot reload (`tsx watch`) |
 | `pnpm build` / `pnpm start` | Compile to `dist/` and run the compiled server |
 | `pnpm typecheck` | TypeScript check only |
-| `pnpm smoke` | Full HTTP contract test on a throwaway SQLite DB + local upload dir (31 checks) |
-| `pnpm smoke:pg` | Same 31 checks against PostgreSQL (in-process PGlite over the real pg wire protocol) |
+| `pnpm smoke` | Full HTTP contract test on a throwaway SQLite DB + local upload dir (35 checks) |
+| `pnpm smoke:pg` | Same 35 checks against PostgreSQL (in-process PGlite over the real pg wire protocol) |
 | `pnpm db:setup` | Prepare the configured database + storage: apply `db/schema.sql` to `DATABASE_URL` (or create the SQLite file) and create Supabase buckets if missing. Idempotent |
 | `pnpm db:reset` | Delete the local SQLite database and uploaded files; next start re-seeds (refuses to run when `DATABASE_URL` is set) |
 
@@ -100,8 +100,9 @@ Status flow: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → 
 ### Payments (`/api/payments`, auth required)
 - `POST /initiate` `{ bookingId }` (customer, booking must be COMPLETED) → `{ authorizationUrl, reference, mock }`. Commission is 10%: `amount = price`, `commission = round(price * 0.1)`, `payout = price - commission`.
 - `POST /verify` `{ reference }` (customer) → marks the payment + booking PAID and returns the booking.
+- `POST /webhook` — Paystack webhook (no bearer token; authenticated by `x-paystack-signature`, an HMAC-SHA512 of the raw request body using `PAYSTACK_SECRET_KEY`). `charge.success` marks the payment paid and the booking PAID after checking currency + exact kobo amount; `charge.failed` marks a pending payment failed. Replays are idempotent (Paystack retries). Returns `404` while `PAYMENT_PROVIDER=mock`, `401 INVALID_SIGNATURE` for a bad signature.
 
-`mock` provider returns `authorizationUrl: "/pay/<reference>"` with `mock: true`; the frontend's existing `/pay/[reference]` page calls `verify`. `paystack` provider initialises a real Paystack transaction (NGN, kobo) and verifies it server-side; card data never reaches this server.
+`mock` provider returns `authorizationUrl: "/pay/<reference>"` with `mock: true`; the frontend's existing `/pay/[reference]` page calls `verify`. `paystack` provider initialises a real Paystack transaction (NGN, kobo) with `callback_url` set to `<FRONTEND_URL>/payments/callback` and verifies it server-side; card data never reaches this server. The webhook is the authoritative confirmation, so a charge still settles if the customer closes the browser before the callback runs; `/verify` stays as the fast path for the callback page, and both paths converge on the same guarded `COMPLETED → PAID` transition.
 
 ### Uploads
 - `POST /api/uploads` (auth) — multipart `file` + `purpose` (`portfolio` default → public URL: local `/uploads/...` or the Supabase public bucket; `id` → private storage, never served directly). Images only (jpeg/png/webp/gif), `MAX_UPLOAD_MB` limit. Returns `{ url }`.
@@ -172,3 +173,4 @@ db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is se
 - Database (Supabase free tier): create a project, copy the connection string (URI) into `DATABASE_URL` (use the **Session pooler** URI if your host is IPv4-only), and run `pnpm db:setup` once (or just start the API — it applies the idempotent schema on boot).
 - Storage (Supabase free tier): create a Storage-enabled project, set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, then run `pnpm db:setup` to create the public/private buckets (or let the first API start do it).
 - Keep every secret in `backend/.env` locally and in your host's env-var dashboard in production. Only `.env.example` placeholders belong in git; never put the service_role key or Paystack/Termii secrets in `NEXT_PUBLIC_*` variables.
+- Payments (Paystack): set `PAYMENT_PROVIDER=paystack` and `PAYSTACK_SECRET_KEY`, then in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` (test mode and live mode each have their own webhook setting and keys). The callback return URL comes from `FRONTEND_URL`, so set that to your deployed app origin.

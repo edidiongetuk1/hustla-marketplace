@@ -77,7 +77,15 @@ export async function createApp(config: Config = loadConfig()): Promise<HustlaAp
   const app = express();
   app.disable("x-powered-by");
   app.use(cors({ origin: config.corsOrigins }));
-  app.use(express.json({ limit: "1mb" }));
+  app.use(
+    express.json({
+      limit: "1mb",
+      // Raw bytes are needed to verify provider webhook signatures (e.g. Paystack).
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      },
+    })
+  );
 
   // Public uploads only. ID documents live in a separate private directory/bucket and are never served.
   app.use(

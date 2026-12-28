@@ -14,6 +14,61 @@ export function paymentsRouter(ctx: AppContext): Router {
   const router = Router();
   const { db, config } = ctx;
 
+  // Provider webhook: the authoritative confirmation, so a charge still settles when the
+  // customer closes the browser before the callback page calls /verify. Paystack has no
+  // bearer token here; authenticity comes from the signature over the raw body.
+  router.post("/webhook", async (req, res) => {
+    const rawBody = (req as typeof req & { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
+    const event = ctx.payments.verifyWebhook(rawBody, req.header("x-paystack-signature"));
+    if (!event) {
+      if (ctx.payments.name !== "paystack") fail("Payments webhook is not configured.", "NOT_FOUND", 404);
+      fail("Invalid webhook signature.", "INVALID_SIGNATURE", 401);
+    }
+    if (event.kind === "ignored") {
+      res.json({ received: true });
+      return;
+    }
+
+    const payment = await db.get<PaymentRow>("SELECT * FROM payments WHERE reference = ?", [event.reference]);
+    if (!payment) {
+      res.json({ received: true });
+      return;
+    }
+
+    if (event.kind === "failed") {
+      await db.run("UPDATE payments SET status = 'failed' WHERE reference = ? AND status = 'pending'", [
+        payment.reference,
+      ]);
+      res.json({ received: true });
+      return;
+    }
+
+    if (payment.status === "paid") {
+      res.json({ received: true });
+      return;
+    }
+    const amountOk = event.amountKobo === payment.amount * 100;
+    const currencyOk = !event.currency || event.currency === "NGN";
+    if (!amountOk || !currencyOk) {
+      console.error(`[webhook] ignoring charge.success for ${payment.reference}: amount or currency mismatch`);
+      res.json({ received: true });
+      return;
+    }
+
+    const now = nowIso();
+    await db.transaction(async (tx) => {
+      await tx.run("UPDATE payments SET status = 'paid', paid_at = ? WHERE reference = ? AND status != 'paid'", [
+        now,
+        payment.reference,
+      ]);
+      await tx.run(
+        "UPDATE bookings SET status = 'PAID', paid_at = ?, payment_reference = ?, updated_at = ? WHERE id = ? AND status = 'COMPLETED'",
+        [now, payment.reference, now, payment.booking_id]
+      );
+    });
+    res.json({ received: true });
+  });
+
   router.use(requireAuth(config, db));
 
   // Customer starts paying for a COMPLETED job. Creates (or resumes) a pending payment
@@ -110,9 +165,12 @@ export function paymentsRouter(ctx: AppContext): Router {
       }
       const now = nowIso();
       await db.transaction(async (tx) => {
-        await tx.run("UPDATE payments SET status = 'paid', paid_at = ? WHERE reference = ?", [now, reference]);
+        await tx.run("UPDATE payments SET status = 'paid', paid_at = ? WHERE reference = ? AND status != 'paid'", [
+          now,
+          reference,
+        ]);
         await tx.run(
-          "UPDATE bookings SET status = 'PAID', paid_at = ?, payment_reference = ?, updated_at = ? WHERE id = ?",
+          "UPDATE bookings SET status = 'PAID', paid_at = ?, payment_reference = ?, updated_at = ? WHERE id = ? AND status = 'COMPLETED'",
           [now, reference, now, booking.id]
         );
       });

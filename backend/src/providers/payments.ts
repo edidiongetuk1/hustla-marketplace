@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { Config } from "../config.js";
 import { fail } from "../lib/errors.js";
 
@@ -17,10 +18,18 @@ export interface PaymentInitResult {
 
 export type PaymentVerifyResult = { status: "success" } | { status: "pending" } | { status: "failed" };
 
+export type PaymentWebhookEvent =
+  | { kind: "paid"; reference: string; amountKobo: number; currency: string }
+  | { kind: "failed"; reference: string }
+  | { kind: "ignored" };
+
 export interface PaymentProvider {
   readonly name: "mock" | "paystack";
   initiate(input: PaymentInitInput): Promise<PaymentInitResult>;
   verify(reference: string, expectedAmountNaira: number): Promise<PaymentVerifyResult>;
+  // Returns the parsed event when the webhook signature is valid, or null when the
+  // provider has no webhook (mock) or the signature does not match.
+  verifyWebhook(rawBody: Buffer, signature: string | undefined): PaymentWebhookEvent | null;
 }
 
 // Simulated Paystack: hands the customer to the app's test checkout page (/pay/<ref>),
@@ -35,6 +44,10 @@ export class MockPaymentProvider implements PaymentProvider {
   async verify(_reference: string, _expectedAmountNaira: number): Promise<PaymentVerifyResult> {
     return { status: "success" };
   }
+
+  verifyWebhook(_rawBody: Buffer, _signature: string | undefined): PaymentWebhookEvent | null {
+    return null;
+  }
 }
 
 interface PaystackInitializeResponse {
@@ -46,7 +59,12 @@ interface PaystackInitializeResponse {
 interface PaystackVerifyResponse {
   status?: boolean;
   message?: string;
-  data?: { status?: string; amount?: number; currency?: string };
+  data?: { status?: string; amount?: number; currency?: string; reference?: string };
+}
+
+interface PaystackWebhookPayload {
+  event?: string;
+  data?: { status?: string; reference?: string; amount?: number; currency?: string };
 }
 
 // Real Paystack integration. Paystack collects the full amount into the Hustla account;
@@ -113,11 +131,41 @@ export class PaystackPaymentProvider implements PaymentProvider {
     const tx = body.data;
     if (tx.status === "success") {
       const currencyOk = !tx.currency || tx.currency === "NGN";
-      if (!currencyOk || tx.amount !== expectedAmountNaira * 100) return { status: "failed" };
+      const referenceOk = !tx.reference || tx.reference === reference;
+      if (!currencyOk || !referenceOk || tx.amount !== expectedAmountNaira * 100) return { status: "failed" };
       return { status: "success" };
     }
     if (tx.status === "failed" || tx.status === "reversed") return { status: "failed" };
     return { status: "pending" };
+  }
+
+  // Paystack signs every webhook with HMAC-SHA512(raw body, secret key) in x-paystack-signature.
+  verifyWebhook(rawBody: Buffer, signature: string | undefined): PaymentWebhookEvent | null {
+    if (!signature) return null;
+    const expected = crypto.createHmac("sha512", this.secretKey).update(rawBody).digest();
+    const provided = Buffer.from(signature.trim(), "hex");
+    if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return null;
+    let payload: PaystackWebhookPayload;
+    try {
+      payload = JSON.parse(rawBody.toString("utf8")) as PaystackWebhookPayload;
+    } catch {
+      return { kind: "ignored" };
+    }
+    const data = payload.data;
+    const reference = typeof data?.reference === "string" ? data.reference : "";
+    if (!reference) return { kind: "ignored" };
+    if (payload.event === "charge.success" && data?.status === "success") {
+      return {
+        kind: "paid",
+        reference,
+        amountKobo: Number(data.amount),
+        currency: typeof data.currency === "string" ? data.currency : "",
+      };
+    }
+    if (payload.event === "charge.failed" || data?.status === "failed" || data?.status === "reversed") {
+      return { kind: "failed", reference };
+    }
+    return { kind: "ignored" };
   }
 }
 

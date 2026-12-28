@@ -1,10 +1,14 @@
 // End-to-end API smoke test. Boots the server on a throwaway database + upload directory
 // and walks the full Hustla contract: waitlist, OTP auth, signup, search, booking
-// lifecycle, mock Paystack payment, two-sided ratings, onboarding, ID verification,
-// uploads, privacy rules and the admin back-office (login, stats, verification
-// review, disputes, worker suspension, bookings, payments ledger). Run with: pnpm smoke
+// lifecycle, mock + Paystack payments (signed webhooks, callback verify), two-sided
+// ratings, onboarding, ID verification, uploads, privacy rules and the admin
+// back-office (login, stats, verification review, disputes, worker suspension,
+// bookings, payments ledger). Run with: pnpm smoke
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +28,7 @@ interface ApiResponse {
 async function api(
   method: string,
   urlPath: string,
-  opts: { token?: string; body?: unknown; form?: FormData } = {}
+  opts: { token?: string; body?: unknown; form?: FormData; base?: string } = {}
 ): Promise<ApiResponse> {
   const headers: Record<string, string> = {};
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
@@ -35,7 +39,7 @@ async function api(
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.body);
   }
-  const res = await fetch(`${BASE}${urlPath}`, { method, headers, body });
+  const res = await fetch(`${opts.base ?? BASE}${urlPath}`, { method, headers, body });
   const text = await res.text();
   let parsed: unknown = null;
   try {
@@ -76,13 +80,13 @@ function ok(label: string): void {
   console.log(`  ok ${String(step).padStart(2, "0")}  ${label}`);
 }
 
-async function login(phone: string): Promise<string> {
-  const req = await api("POST", "/api/auth/otp/request", { body: { phone } });
+async function login(phone: string, base = BASE): Promise<string> {
+  const req = await api("POST", "/api/auth/otp/request", { base, body: { phone } });
   assert.equal(req.status, 200, JSON.stringify(req.body));
   assert.equal(req.body.sent, true);
   assert.equal(req.body.devCode, OTP);
   assert.equal(req.body.expiresInSeconds, 300);
-  const ver = await api("POST", "/api/auth/otp/verify", { body: { phone, code: OTP } });
+  const ver = await api("POST", "/api/auth/otp/verify", { base, body: { phone, code: OTP } });
   assert.equal(ver.status, 200, JSON.stringify(ver.body));
   assert.equal(ver.body.status, "AUTHENTICATED");
   return ver.body.token as string;
@@ -1122,6 +1126,264 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   const malformedBody = (await malformed.json()) as { error?: { code?: string } };
   assert.equal(malformedBody.error?.code, "BAD_REQUEST");
   ok("malformed JSON returns BAD_REQUEST");
+
+  // --- Paystack live path: real provider client + signed webhooks ---
+  // Mock mode has no webhook.
+  expectError(
+    await api("POST", "/api/payments/webhook", { body: { event: "charge.success", data: {} } }),
+    404,
+    "NOT_FOUND"
+  );
+  ok("mock mode: payments webhook not configured");
+
+  const PAYSTACK_SECRET = "sk_test_smoke_paystack_secret";
+  const paystackState = {
+    initCount: 0,
+    verifyStatus: "success" as "success" | "failed" | "pending",
+    verifyAmountOverride: null as number | null,
+    initialized: new Map<string, number>(),
+  };
+  const fakePaystack = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const send = (payload: unknown): void => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.headers.authorization !== `Bearer ${PAYSTACK_SECRET}`) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: false, message: "Invalid key" }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/transaction/initialize") {
+        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          reference: string;
+          amount: number;
+        };
+        paystackState.initCount += 1;
+        paystackState.initialized.set(payload.reference, payload.amount);
+        send({
+          status: true,
+          message: "Authorization URL created",
+          data: {
+            authorization_url: `https://checkout.paystack.test/${payload.reference}`,
+            reference: payload.reference,
+          },
+        });
+        return;
+      }
+      const verifyMatch = /^\/transaction\/verify\/(.+)$/.exec(url.pathname);
+      if (req.method === "GET" && verifyMatch) {
+        const reference = decodeURIComponent(verifyMatch[1]);
+        const amount = paystackState.verifyAmountOverride ?? paystackState.initialized.get(reference) ?? 0;
+        send({
+          status: true,
+          message: "Verification successful",
+          data: { status: paystackState.verifyStatus, amount, currency: "NGN", reference },
+        });
+        return;
+      }
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: false, message: "Not found" }));
+    });
+  });
+
+  await new Promise<void>((resolve) => fakePaystack.listen(0, "127.0.0.1", resolve));
+  const fakeBase = `http://127.0.0.1:${(fakePaystack.address() as AddressInfo).port}`;
+  const paystackConfig: Config = {
+    ...config,
+    port: 0,
+    ...(ctx.db.dialect === "sqlite"
+      ? { databaseUrl: "", databasePath: path.join(tmpDir, "paystack-smoke.db") }
+      : {}),
+    uploadDir: path.join(tmpDir, "paystack", "uploads"),
+    payments: { provider: "paystack", paystackSecretKey: PAYSTACK_SECRET, paystackBaseUrl: fakeBase },
+  };
+  const paystackApp = await createApp(paystackConfig);
+  const paystackServer = paystackApp.app.listen(0);
+  if (!paystackServer.listening) {
+    await new Promise<void>((resolve) => paystackServer.once("listening", resolve));
+  }
+  const psBase = `http://127.0.0.1:${(paystackServer.address() as AddressInfo).port}`;
+
+  try {
+    const psHealth = await api("GET", "/api/health", { base: psBase });
+    assert.equal(psHealth.status, 200);
+    assert.equal(psHealth.body.providers.payments, "paystack");
+    assert.equal(psHealth.body.providers.database, ctx.db.dialect);
+
+    const psCustomer = await login("+2348022220001", psBase);
+    const psWorker = await login("+2348031110001", psBase);
+    const makeCompletedBooking = async (description: string, price: number): Promise<string> => {
+      const createdRes = await api("POST", "/api/bookings", {
+        base: psBase,
+        token: psCustomer,
+        body: {
+          workerId: "w1",
+          description,
+          address: "14 Bode Thomas Street, Surulere, Lagos",
+          area: "Surulere",
+          scheduledDate: dateFromNow(2),
+          scheduledTime: "11:00",
+          budget: price,
+        },
+      });
+      assert.equal(createdRes.status, 201, JSON.stringify(createdRes.body));
+      const id = createdRes.body.id as string;
+      const accepted = await api("POST", `/api/bookings/${id}/accept`, {
+        base: psBase,
+        token: psWorker,
+        body: { price },
+      });
+      assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+      assert.equal((await api("POST", `/api/bookings/${id}/start`, { base: psBase, token: psWorker })).status, 200);
+      assert.equal((await api("POST", `/api/bookings/${id}/complete`, { base: psBase, token: psWorker })).status, 200);
+      return id;
+    };
+    const sign = (body: string, secret = PAYSTACK_SECRET): string =>
+      crypto.createHmac("sha512", secret).update(body).digest("hex");
+    const postWebhook = async (body: string, signature: string | null): Promise<ApiResponse> => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (signature) headers["x-paystack-signature"] = signature;
+      const res = await fetch(`${psBase}/api/payments/webhook`, { method: "POST", headers, body });
+      const text = await res.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = text;
+      }
+      return { status: res.status, body: parsed };
+    };
+
+    const booking1 = await makeCompletedBooking("Replace the bathroom sink trap and seal the pipe.", 15000);
+    const init1 = await api("POST", "/api/payments/initiate", {
+      base: psBase,
+      token: psCustomer,
+      body: { bookingId: booking1 },
+    });
+    assert.equal(init1.status, 200, JSON.stringify(init1.body));
+    assert.equal(init1.body.mock, false);
+    assert.equal(init1.body.authorizationUrl, `https://checkout.paystack.test/${init1.body.reference}`);
+
+    const successBody = JSON.stringify({
+      event: "charge.success",
+      data: { id: 302961, status: "success", reference: init1.body.reference, amount: 15000 * 100, currency: "NGN" },
+    });
+    expectError(await postWebhook(successBody, null), 401, "INVALID_SIGNATURE");
+    expectError(await postWebhook(successBody, sign(successBody, "wrong-secret")), 401, "INVALID_SIGNATURE");
+
+    const hooked = await postWebhook(successBody, sign(successBody));
+    assert.equal(hooked.status, 200, JSON.stringify(hooked.body));
+    assert.deepEqual(hooked.body, { received: true });
+    const afterHook = await api("GET", `/api/bookings/${booking1}`, { base: psBase, token: psCustomer });
+    assert.equal(afterHook.status, 200);
+    assert.equal(afterHook.body.status, "PAID");
+    assert.equal(afterHook.body.paymentReference, init1.body.reference);
+    const hookedRow = await paystackApp.ctx.db.get<{ status: string; provider: string; paid_at: string | null }>(
+      "SELECT status, provider, paid_at FROM payments WHERE reference = ?",
+      [init1.body.reference]
+    );
+    assert.equal(hookedRow?.status, "paid");
+    assert.equal(hookedRow?.provider, "paystack");
+    assert.ok(hookedRow?.paid_at);
+
+    // Paystack retries webhooks: replay is a no-op; the browser callback verify agrees.
+    const replay = await postWebhook(successBody, sign(successBody));
+    assert.equal(replay.status, 200);
+    const booking1Payments = await paystackApp.ctx.db.all<{ status: string }>(
+      "SELECT status FROM payments WHERE booking_id = ?",
+      [booking1]
+    );
+    assert.deepEqual(booking1Payments.map((row) => row.status), ["paid"]);
+    const verifyAfterHook = await api("POST", "/api/payments/verify", {
+      base: psBase,
+      token: psCustomer,
+      body: { reference: init1.body.reference },
+    });
+    assert.equal(verifyAfterHook.status, 200, JSON.stringify(verifyAfterHook.body));
+    assert.equal(verifyAfterHook.body.status, "PAID");
+    ok("Paystack webhook: signed charge.success marks PAID, replays idempotent, /verify agrees");
+
+    const booking2 = await makeCompletedBooking("Rewire the kitchen socket and replace the switch.", 12000);
+    const init2 = await api("POST", "/api/payments/initiate", {
+      base: psBase,
+      token: psCustomer,
+      body: { bookingId: booking2 },
+    });
+    assert.equal(init2.status, 200, JSON.stringify(init2.body));
+    assert.notEqual(init2.body.reference, init1.body.reference);
+
+    const shortBody = JSON.stringify({
+      event: "charge.success",
+      data: { status: "success", reference: init2.body.reference, amount: 100, currency: "NGN" },
+    });
+    assert.equal((await postWebhook(shortBody, sign(shortBody))).status, 200);
+    const stillCompleted = await api("GET", `/api/bookings/${booking2}`, { base: psBase, token: psCustomer });
+    assert.equal(stillCompleted.body.status, "COMPLETED", "amount mismatch must not mark the booking paid");
+
+    const failedBody = JSON.stringify({
+      event: "charge.failed",
+      data: { status: "failed", reference: init2.body.reference, amount: 12000 * 100, currency: "NGN" },
+    });
+    assert.equal((await postWebhook(failedBody, sign(failedBody))).status, 200);
+    const failedRow = await paystackApp.ctx.db.get<{ status: string }>(
+      "SELECT status FROM payments WHERE reference = ?",
+      [init2.body.reference]
+    );
+    assert.equal(failedRow?.status, "failed");
+    ok("Paystack webhook: amount mismatch ignored, charge.failed marks payment failed");
+
+    // Browser callback path: fresh attempt, Paystack verify says success -> PAID.
+    const init3 = await api("POST", "/api/payments/initiate", {
+      base: psBase,
+      token: psCustomer,
+      body: { bookingId: booking2 },
+    });
+    assert.equal(init3.status, 200, JSON.stringify(init3.body));
+    assert.notEqual(init3.body.reference, init2.body.reference, "new attempt gets a fresh reference");
+    paystackState.verifyStatus = "success";
+    const verified = await api("POST", "/api/payments/verify", {
+      base: psBase,
+      token: psCustomer,
+      body: { reference: init3.body.reference },
+    });
+    assert.equal(verified.status, 200, JSON.stringify(verified.body));
+    assert.equal(verified.body.status, "PAID");
+    assert.equal(verified.body.paymentReference, init3.body.reference);
+    assert.equal(paystackState.initCount, 3);
+
+    // Paystack verify amount mismatch is rejected as failed.
+    const booking3 = await makeCompletedBooking("Fit a new shower mixer and check the water pressure.", 7000);
+    const init4 = await api("POST", "/api/payments/initiate", {
+      base: psBase,
+      token: psCustomer,
+      body: { bookingId: booking3 },
+    });
+    assert.equal(init4.status, 200, JSON.stringify(init4.body));
+    paystackState.verifyAmountOverride = 100;
+    expectError(
+      await api("POST", "/api/payments/verify", {
+        base: psBase,
+        token: psCustomer,
+        body: { reference: init4.body.reference },
+      }),
+      409,
+      "PAYMENT_FAILED"
+    );
+    paystackState.verifyAmountOverride = null;
+    ok("Paystack checkout: initiate -> callback verify -> PAID; wrong amount rejected");
+  } finally {
+    paystackServer.close();
+    try {
+      await paystackApp.ctx.db.close();
+    } catch {
+      // ignore
+    }
+    await new Promise<void>((resolve) => fakePaystack.close(() => resolve()));
+  }
 
   console.log(`\nAll ${step} smoke checks passed.`);
   } finally {
