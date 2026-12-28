@@ -80,7 +80,7 @@ export default function SearchPage() {
 
   return (
     <div>
-      <header className="flex items-center justify-between px-4 py-4">
+      <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
         <Logo href={null} />
         {user && (
           <Link href="/account" aria-label="Your account">

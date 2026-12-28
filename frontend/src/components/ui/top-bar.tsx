@@ -21,7 +21,7 @@ export function TopBar({ title, subtitle, backHref, showBack = true, right, clas
   return (
     <header
       className={cn(
-        "z-30 border-b-2 border-ink bg-paper/95 backdrop-blur",
+        "z-30 border-b-2 border-ink bg-paper/95 pt-[env(safe-area-inset-top)] backdrop-blur",
         sticky && "sticky top-0",
         className
       )}

@@ -146,7 +146,7 @@ function LoginInner() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-dots">
-      <header className="mx-auto flex w-full max-w-md items-center justify-between px-5 py-5">
+      <header className="mx-auto flex w-full max-w-md items-center justify-between px-5 pb-5 pt-[calc(env(safe-area-inset-top)+1.25rem)]">
         <Logo />
         <Link
           href="/"

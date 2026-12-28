@@ -179,7 +179,7 @@ export default function WorkerOnboardingPage() {
 
   return (
     <div>
-      <header className="flex items-center justify-between px-4 pt-4">
+      <header className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
         <Logo href={null} />
         <span className="rounded-full border-2 border-ink bg-card px-2.5 py-1 text-[11px] font-bold shadow-nb-xs">
           Step {step + 1} of 4

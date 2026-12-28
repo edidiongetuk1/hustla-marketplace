@@ -147,7 +147,7 @@ export default function LandingPage() {
   return (
     <div className="min-h-dvh bg-paper">
       {/* NAV */}
-      <header className="sticky top-0 z-40 border-b-2 border-ink bg-paper/90 backdrop-blur">
+      <header className="sticky top-0 z-40 border-b-2 border-ink bg-paper/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Logo />
           <nav className="hidden items-center gap-7 text-sm font-bold md:flex">
@@ -455,7 +455,7 @@ export default function LandingPage() {
                   EO
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate font-display text-lg uppercase leading-none">Emeka Okafor</span>
                     <span className="inline-flex items-center gap-1 rounded-full border-2 border-ink bg-zest px-2 py-0.5 text-[10px] font-bold uppercase">
                       <BadgeCheck className="h-3 w-3" strokeWidth={2.8} /> Verified

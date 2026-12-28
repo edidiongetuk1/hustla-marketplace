@@ -157,7 +157,7 @@ export default function WorkerDashboardPage() {
   if (!user || !workerProfile) {
     return (
       <div>
-        <header className="flex items-center justify-between px-4 py-4">
+        <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
           <Logo href={null} />
         </header>
         <div className="space-y-4 px-4">
@@ -212,7 +212,7 @@ export default function WorkerDashboardPage() {
 
   return (
     <div>
-      <header className="flex items-center justify-between px-4 py-4">
+      <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
         <Logo href={null} />
         <div className="flex items-center gap-2">
           <Link
@@ -465,7 +465,7 @@ export default function WorkerDashboardPage() {
               <h2 className="font-display text-lg uppercase tracking-tight">Active jobs</h2>
               <Link
                 href="/bookings"
-                className="inline-flex items-center gap-0.5 text-xs font-bold underline underline-offset-2"
+                className="-my-2 inline-flex items-center gap-0.5 py-2 text-xs font-bold underline underline-offset-2"
               >
                 All jobs <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.8} />
               </Link>

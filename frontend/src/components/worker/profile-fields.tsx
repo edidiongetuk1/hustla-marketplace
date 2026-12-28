@@ -298,9 +298,9 @@ export function PortfolioEditor({
                 type="button"
                 onClick={() => remove(item.id)}
                 aria-label="Remove photo"
-                className="absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-lg border-2 border-ink bg-card shadow-nb-xs transition active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+                className="absolute right-1.5 top-1.5 grid h-9 w-9 place-items-center rounded-lg border-2 border-ink bg-card shadow-nb-xs transition active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
               >
-                <X className="h-3.5 w-3.5" strokeWidth={2.8} />
+                <X className="h-4 w-4" strokeWidth={2.8} />
               </button>
             </div>
             <div className="border-t-2 border-ink p-1.5">
