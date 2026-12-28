@@ -1,0 +1,229 @@
+import { Router } from "express";
+import type { AppContext } from "../context.js";
+import { findArea, nearestArea, type AreaEntry } from "../domain/areas.js";
+import { getTrade, pickTileColor } from "../domain/trades.js";
+import type { IdType, PortfolioItem, SearchCenter, SearchSort, WorkerRow } from "../domain/types.js";
+import { inTransaction } from "../lib/db.js";
+import { fail } from "../lib/errors.js";
+import { bodyOf, queryStr, str } from "../lib/request.js";
+import { nowIso } from "../lib/time.js";
+import { requireAuth, authed } from "../middleware/auth.js";
+import { getWorker, requireWorker } from "../services/access.js";
+import { toSummary, toWorkerMe, toWorkerProfile } from "../services/views.js";
+
+const ID_TYPES: IdType[] = ["NIN", "DRIVERS_LICENSE", "PASSPORT", "VOTERS_CARD"];
+
+function normalizePortfolio(items: unknown, workerId: string): PortfolioItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, 8).map((raw, i) => {
+    const item = (raw && typeof raw === "object" ? raw : {}) as Partial<PortfolioItem>;
+    const label = typeof item.label === "string" && item.label.trim() ? item.label.trim().slice(0, 60) : "Past work";
+    return {
+      id: typeof item.id === "string" && item.id ? item.id : `${workerId}_p_${Date.now()}_${i}`,
+      url: typeof item.url === "string" && item.url ? item.url : null,
+      label,
+      color: typeof item.color === "string" && item.color ? item.color : pickTileColor(i),
+    };
+  });
+}
+
+export function workersRouter(ctx: AppContext): Router {
+  const router = Router();
+  const { db, config, storage } = ctx;
+
+  // --- Public: search verified workers by trade and area/location ---
+
+  router.get("/search", (req, res) => {
+    const tradeId = queryStr(req.query.tradeId);
+    const areaRaw = queryStr(req.query.area).trim();
+    const latRaw = queryStr(req.query.lat);
+    const lngRaw = queryStr(req.query.lng);
+    const lat = latRaw === "" ? undefined : Number(latRaw);
+    const lng = lngRaw === "" ? undefined : Number(lngRaw);
+    const sortRaw = queryStr(req.query.sort);
+    const sort: SearchSort = sortRaw === "rating" || sortRaw === "available" ? sortRaw : "nearest";
+
+    if (!getTrade(tradeId)) fail("Choose a trade to search for.");
+
+    let center: SearchCenter | null = null;
+    const hasCoords =
+      typeof lat === "number" &&
+      typeof lng === "number" &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      (lat !== 0 || lng !== 0);
+
+    if (hasCoords) {
+      const nearest: AreaEntry = nearestArea(lat, lng);
+      center = { lat, lng, label: areaRaw || nearest.name };
+    } else if (areaRaw) {
+      const area = findArea(areaRaw);
+      if (!area) {
+        fail("We couldn't find that area. Try a nearby area name or use your location.", "AREA_NOT_FOUND", 404);
+      }
+      center = { lat: area.lat, lng: area.lng, label: area.name };
+    } else {
+      fail("Enter your area or use your location.");
+    }
+
+    // Only verified, fully onboarded, non-suspended workers are ever discoverable.
+    const rows = db
+      .prepare(
+        "SELECT * FROM workers WHERE verification_status = 'VERIFIED' AND onboarding_complete = 1 AND suspended = 0 AND trade_id = ?"
+      )
+      .all(tradeId) as unknown as WorkerRow[];
+    const list = rows.map((worker) => toSummary(db, worker, center as { lat: number; lng: number }));
+
+    list.sort((a, b) => {
+      const da = a.distanceKm ?? Infinity;
+      const db_ = b.distanceKm ?? Infinity;
+      if (sort === "rating") {
+        const ra = a.rating ?? -1;
+        const rb = b.rating ?? -1;
+        if (rb !== ra) return rb - ra;
+        return da - db_;
+      }
+      if (sort === "available") {
+        if (a.available !== b.available) return a.available ? -1 : 1;
+        return da - db_;
+      }
+      return da - db_;
+    });
+
+    res.json({ workers: list, center });
+  });
+
+  // --- Worker account. Registered before "/:id" so the literal "/me" paths win. ---
+
+  router.get("/me", requireAuth(config, db), (req, res) => {
+    const worker = requireWorker(db, authed(req));
+    res.json(toWorkerMe(db, worker));
+  });
+
+  router.put("/me", requireAuth(config, db), (req, res) => {
+    const worker = requireWorker(db, authed(req));
+    const body = bodyOf(req);
+
+    const tradeId = str(body.tradeId);
+    if (!getTrade(tradeId)) fail("Choose your trade.");
+    const bio = str(body.bio).trim();
+    if (bio.length < 10) fail("Write a short description of your work (at least 10 characters).");
+    if (bio.length > 600) fail("Keep your description under 600 characters.");
+    const area = str(body.area).trim();
+    if (!area) fail("Tell customers which area you cover.");
+    const lat = typeof body.lat === "number" ? body.lat : Number.NaN;
+    const lng = typeof body.lng === "number" ? body.lng : Number.NaN;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      fail("We couldn't locate that area. Pick an area from the list.");
+    }
+    const rate = Number(body.rateFrom);
+    if (!Number.isFinite(rate) || rate < 500) fail("Enter a starting rate of at least ₦500.");
+    const photoUrl = typeof body.photoUrl === "string" && body.photoUrl ? body.photoUrl : null;
+    const portfolio = normalizePortfolio(body.portfolio, worker.id);
+
+    db.prepare(
+      `UPDATE workers
+       SET trade_id = ?, bio = ?, area = ?, lat = ?, lng = ?, rate_from = ?, photo_url = ?, portfolio = ?, onboarding_complete = 1
+       WHERE id = ?`
+    ).run(tradeId, bio, area, lat, lng, Math.round(rate), photoUrl, JSON.stringify(portfolio), worker.id);
+
+    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+  });
+
+  router.patch("/me/availability", requireAuth(config, db), (req, res) => {
+    const worker = requireWorker(db, authed(req));
+    const available = Boolean(bodyOf(req).available);
+    db.prepare("UPDATE workers SET available = ? WHERE id = ?").run(available ? 1 : 0, worker.id);
+    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+  });
+
+  // ID verification. NDPA/GAID privacy: the raw ID number is passed to the verification
+  // provider in memory only and is never written to the database or logs. The uploaded
+  // ID photo is deleted as soon as a final decision (verified/rejected) is recorded.
+  router.post("/me/verification", requireAuth(config, db), async (req, res) => {
+    const worker = requireWorker(db, authed(req));
+    if (worker.onboarding_complete !== 1) fail("Finish your profile before submitting your ID.");
+    const body = bodyOf(req);
+
+    const idTypeRaw = str(body.idType);
+    if (!ID_TYPES.includes(idTypeRaw as IdType)) fail("Choose a valid ID type.");
+    const idType = idTypeRaw as IdType;
+    const idNumber = str(body.idNumber).replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9]{6,20}$/.test(idNumber)) fail("Enter a valid ID number (6–20 letters or digits).");
+    const documentUrl = str(body.documentUrl);
+    if (!documentUrl) fail("Upload a photo of your ID document.");
+
+    const result = await ctx.idVerification.verify({ workerId: worker.id, idType, idNumber, documentUrl });
+    const final = result.status !== "PENDING";
+    const now = nowIso();
+    // Only our own stored uploads are tracked for deletion; external URLs are ignored.
+    const docRef = storage.parseUploadUrl(documentUrl)?.ref ?? null;
+    const previousPending = db
+      .prepare("SELECT id, document_ref FROM verifications WHERE worker_id = ? AND status = 'PENDING'")
+      .all(worker.id) as unknown as Array<{ id: number; document_ref: string | null }>;
+
+    inTransaction(db, () => {
+      db.prepare("DELETE FROM verifications WHERE worker_id = ? AND status = 'PENDING'").run(worker.id);
+      db.prepare(
+        `INSERT INTO verifications (worker_id, id_type, status, note, document_ref, created_at, reviewed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(worker.id, idType, result.status, result.note, final ? null : docRef, now, final ? now : null);
+      db.prepare("UPDATE workers SET verification_status = ?, verification_note = ? WHERE id = ?").run(
+        result.status,
+        result.note,
+        worker.id
+      );
+    });
+
+    for (const row of previousPending) {
+      if (row.document_ref && row.document_ref !== docRef) storage.removeRef(row.document_ref);
+    }
+    if (final && docRef) storage.removeRef(docRef);
+
+    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+  });
+
+  // Development / demo shortcut: approves the worker without a human reviewer.
+  // Disabled by default in production (ALLOW_DEMO_APPROVE).
+  router.post("/me/demo-approve", requireAuth(config, db), (req, res) => {
+    if (!config.allowDemoApprove) fail("We couldn't find that.", "NOT_FOUND", 404);
+    const worker = requireWorker(db, authed(req));
+    const now = nowIso();
+    const pending = db
+      .prepare("SELECT id, document_ref FROM verifications WHERE worker_id = ? AND status = 'PENDING'")
+      .all(worker.id) as unknown as Array<{ id: number; document_ref: string | null }>;
+
+    inTransaction(db, () => {
+      db.prepare(
+        `UPDATE verifications SET status = 'VERIFIED', note = NULL, document_ref = NULL, reviewed_at = ?
+         WHERE worker_id = ? AND status = 'PENDING'`
+      ).run(now, worker.id);
+      db.prepare("UPDATE workers SET verification_status = 'VERIFIED', verification_note = NULL WHERE id = ?").run(
+        worker.id
+      );
+    });
+
+    for (const row of pending) {
+      storage.removeRef(row.document_ref);
+    }
+
+    res.json(toWorkerMe(db, getWorker(db, worker.id) as WorkerRow));
+  });
+
+  // --- Public: a verified worker's profile ---
+
+  router.get("/:id", (req, res) => {
+    const worker = getWorker(db, String(req.params.id));
+    if (
+      !worker ||
+      worker.verification_status !== "VERIFIED" ||
+      worker.onboarding_complete !== 1 ||
+      worker.suspended === 1
+    ) {
+      fail("We couldn't find that worker.", "NOT_FOUND", 404);
+    }
+    res.json(toWorkerProfile(db, worker));
+  });
+
+  return router;
+}

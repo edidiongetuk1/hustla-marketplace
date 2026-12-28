@@ -1,0 +1,117 @@
+import cors from "cors";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import multer from "multer";
+import { loadConfig, type Config } from "./config.js";
+import type { AppContext } from "./context.js";
+import { openDatabase } from "./db/connection.js";
+import { seedIfEmpty } from "./db/seed.js";
+import { ApiError } from "./lib/errors.js";
+import { createIdVerificationProvider } from "./providers/id-verification.js";
+import { createPaymentProvider } from "./providers/payments.js";
+import { createSmsProvider } from "./providers/sms.js";
+import { LocalStorage } from "./providers/storage.js";
+import { authRouter, meRouter } from "./routes/auth.js";
+import { adminRouter } from "./routes/admin.js";
+import { bookingsRouter } from "./routes/bookings.js";
+import { paymentsRouter } from "./routes/payments.js";
+import { uploadsRouter } from "./routes/uploads.js";
+import { waitlistRouter } from "./routes/waitlist.js";
+import { workersRouter } from "./routes/workers.js";
+
+export interface HustlaApp {
+  app: Express;
+  ctx: AppContext;
+}
+
+export function createContext(config: Config): AppContext {
+  const db = openDatabase(config.databasePath);
+  seedIfEmpty(db);
+  const storage = new LocalStorage(config.uploadDir, config.publicUrl);
+  storage.ensureDir();
+  return {
+    config,
+    db,
+    sms: createSmsProvider(config),
+    idVerification: createIdVerificationProvider(config),
+    payments: createPaymentProvider(config),
+    storage,
+  };
+}
+
+function errorHandler(config: Config) {
+  const maxMb = Math.round(config.maxUploadBytes / (1024 * 1024));
+  return (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
+    if (res.headersSent) return;
+
+    if (err instanceof ApiError) {
+      res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    if (err instanceof multer.MulterError) {
+      const message =
+        err.code === "LIMIT_FILE_SIZE"
+          ? `Image is too large. Use a photo under ${maxMb}MB.`
+          : "We couldn't upload that file. Try another one.";
+      res.status(400).json({ error: { code: "UPLOAD_FAILED", message } });
+      return;
+    }
+    const httpError = err as { type?: string; status?: number } | null;
+    if (httpError?.type === "entity.parse.failed") {
+      res.status(400).json({ error: { code: "BAD_REQUEST", message: "Invalid JSON body." } });
+      return;
+    }
+    if (httpError?.type === "entity.too.large") {
+      res.status(413).json({ error: { code: "PAYLOAD_TOO_LARGE", message: "Request body is too large." } });
+      return;
+    }
+
+    console.error(`[error] ${req.method} ${req.originalUrl}`, err);
+    res.status(500).json({
+      error: { code: "INTERNAL", message: "Something went wrong on our side. Please try again." },
+    });
+  };
+}
+
+export function createApp(config: Config = loadConfig()): HustlaApp {
+  const ctx = createContext(config);
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(cors({ origin: config.corsOrigins }));
+  app.use(express.json({ limit: "1mb" }));
+
+  // Public uploads only. ID documents live in a separate private directory and are never served.
+  app.use(
+    "/uploads",
+    express.static(config.uploadDir, { index: false, dotfiles: "ignore", fallthrough: true, maxAge: "7d" })
+  );
+
+  app.get("/api/health", (_req, res) => {
+    res.json({
+      ok: true,
+      service: "hustla-api",
+      time: new Date().toISOString(),
+      providers: {
+        sms: ctx.sms.name,
+        idVerification: ctx.idVerification.name,
+        payments: ctx.payments.name,
+      },
+      demoApprove: config.allowDemoApprove,
+    });
+  });
+
+  app.use("/api/waitlist", waitlistRouter(ctx));
+  app.use("/api/auth", authRouter(ctx));
+  app.use("/api/me", meRouter(ctx));
+  app.use("/api/workers", workersRouter(ctx));
+  app.use("/api/bookings", bookingsRouter(ctx));
+  app.use("/api/payments", paymentsRouter(ctx));
+  app.use("/api/uploads", uploadsRouter(ctx));
+  app.use("/api/admin", adminRouter(ctx));
+
+  app.use((_req, res) => {
+    res.status(404).json({ error: { code: "NOT_FOUND", message: "We couldn't find that endpoint." } });
+  });
+  app.use(errorHandler(config));
+
+  return { app, ctx };
+}

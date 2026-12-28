@@ -1,0 +1,1135 @@
+// End-to-end API smoke test. Boots the server on a throwaway database + upload directory
+// and walks the full Hustla contract: waitlist, OTP auth, signup, search, booking
+// lifecycle, mock Paystack payment, two-sided ratings, onboarding, ID verification,
+// uploads, privacy rules and the admin back-office (login, stats, verification
+// review, disputes, worker suspension, bookings, payments ledger). Run with: pnpm smoke
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createApp } from "../app.js";
+import { loadConfig, type Config } from "../config.js";
+import { payoutFor } from "../domain/money.js";
+
+const PORT = 4319;
+const BASE = `http://127.0.0.1:${PORT}`;
+const OTP = "123456";
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hustla-smoke-"));
+const base = loadConfig();
+const config: Config = {
+  ...base,
+  nodeEnv: "test",
+  isProduction: false,
+  port: PORT,
+  databasePath: path.join(tmpDir, "smoke.db"),
+  uploadDir: path.join(tmpDir, "uploads"),
+  publicUrl: BASE,
+  frontendUrl: "http://localhost:3000",
+  allowDemoApprove: true,
+  admin: { email: "admin@hustla.ng", password: "smoke-admin-pass" },
+  otp: { ...base.otp, provider: "console", devCode: OTP, termiiApiKey: "" },
+  idVerification: { provider: "manual" },
+  payments: { ...base.payments, provider: "mock" },
+};
+
+const { app, ctx } = createApp(config);
+const server = app.listen(PORT);
+
+interface ApiResponse {
+  status: number;
+  body: any;
+}
+
+async function api(
+  method: string,
+  urlPath: string,
+  opts: { token?: string; body?: unknown; form?: FormData } = {}
+): Promise<ApiResponse> {
+  const headers: Record<string, string> = {};
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  let body: RequestInit["body"] | undefined;
+  if (opts.form) {
+    body = opts.form;
+  } else if (opts.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(`${BASE}${urlPath}`, { method, headers, body });
+  const text = await res.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = text;
+  }
+  return { status: res.status, body: parsed };
+}
+
+function expectError(res: ApiResponse, status: number, code?: string): void {
+  assert.equal(res.status, status, `expected HTTP ${status}, got ${res.status}: ${JSON.stringify(res.body)}`);
+  assert.ok(res.body?.error?.message, "error response must include error.message");
+  if (code) assert.equal(res.body.error.code, code, `expected code ${code}, got ${res.body.error.code}`);
+}
+
+function dateFromNow(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function pngForm(purpose: string, name = "photo.png"): FormData {
+  const form = new FormData();
+  form.append("file", new File([PNG_1X1], name, { type: "image/png" }));
+  form.append("purpose", purpose);
+  return form;
+}
+
+let step = 0;
+function ok(label: string): void {
+  step += 1;
+  console.log(`  ok ${String(step).padStart(2, "0")}  ${label}`);
+}
+
+async function login(phone: string): Promise<string> {
+  const req = await api("POST", "/api/auth/otp/request", { body: { phone } });
+  assert.equal(req.status, 200, JSON.stringify(req.body));
+  assert.equal(req.body.sent, true);
+  assert.equal(req.body.devCode, OTP);
+  assert.equal(req.body.expiresInSeconds, 300);
+  const ver = await api("POST", "/api/auth/otp/verify", { body: { phone, code: OTP } });
+  assert.equal(ver.status, 200, JSON.stringify(ver.body));
+  assert.equal(ver.body.status, "AUTHENTICATED");
+  return ver.body.token as string;
+}
+
+async function run(): Promise<void> {
+  console.log(`Hustla API smoke test against ${BASE}\n`);
+
+  // --- Health ---
+  const health = await api("GET", "/api/health");
+  assert.equal(health.status, 200);
+  assert.equal(health.body.ok, true);
+  assert.equal(health.body.providers.sms, "console");
+  assert.equal(health.body.providers.payments, "mock");
+  assert.equal(health.body.providers.idVerification, "manual");
+  ok("health check reports providers");
+  expectError(await api("GET", "/api/nope"), 404, "NOT_FOUND");
+  ok("unknown endpoint returns JSON 404");
+
+  // --- Waitlist ---
+  const wl = await api("POST", "/api/waitlist", {
+    body: { name: "Ngozi Test", phone: "0809 000 0001", role: "CUSTOMER", area: "Yaba" },
+  });
+  assert.equal(wl.status, 200);
+  assert.deepEqual(wl.body, { ok: true, position: 1 });
+  const wlAgain = await api("POST", "/api/waitlist", {
+    body: { name: "Ngozi Test", phone: "+2348090000001", role: "CUSTOMER" },
+  });
+  assert.deepEqual(wlAgain.body, { ok: true, position: 1 });
+  expectError(
+    await api("POST", "/api/waitlist", { body: { name: "Ngozi Test", phone: "12345", role: "CUSTOMER" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/waitlist", { body: { name: "N", phone: "08090000002", role: "CUSTOMER" } }),
+    400,
+    "VALIDATION"
+  );
+  ok("waitlist join, idempotent position, validation");
+
+  // --- Auth: existing customer ---
+  expectError(await api("GET", "/api/auth/me"), 401, "UNAUTHORIZED");
+  expectError(await api("GET", "/api/auth/me", { token: "not-a-jwt" }), 401, "UNAUTHORIZED");
+  const otpReq = await api("POST", "/api/auth/otp/request", { body: { phone: "08022220001" } });
+  assert.equal(otpReq.status, 200);
+  assert.equal(otpReq.body.devCode, OTP);
+  expectError(
+    await api("POST", "/api/auth/otp/verify", { body: { phone: "08022220001", code: "000000" } }),
+    400,
+    "INVALID_OTP"
+  );
+  const adaLogin = await api("POST", "/api/auth/otp/verify", { body: { phone: "08022220001", code: OTP } });
+  assert.equal(adaLogin.status, 200);
+  assert.equal(adaLogin.body.status, "AUTHENTICATED");
+  assert.equal(adaLogin.body.user.name, "Adaeze Obi");
+  assert.equal(adaLogin.body.user.phone, "+2348022220001");
+  assert.equal(adaLogin.body.user.role, "CUSTOMER");
+  const adaToken = adaLogin.body.token as string;
+
+  const adaMe = await api("GET", "/api/auth/me", { token: adaToken });
+  assert.equal(adaMe.status, 200);
+  assert.equal(adaMe.body.user.id, "u_ada");
+  assert.equal(adaMe.body.workerProfile, null);
+  ok("customer OTP login + /auth/me");
+
+  expectError(
+    await api("POST", "/api/auth/signup/complete", { body: { signupToken: "bogus", name: "X Y", role: "WORKER" } }),
+    400,
+    "SIGNUP_EXPIRED"
+  );
+  const newOtp = await api("POST", "/api/auth/otp/verify", { body: { phone: "0809 111 0001", code: OTP } });
+  assert.equal(newOtp.body.status, "NEEDS_PROFILE");
+  const signupToken = newOtp.body.signupToken as string;
+  expectError(
+    await api("POST", "/api/auth/signup/complete", { body: { signupToken, name: "T", role: "WORKER" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/auth/signup/complete", { body: { signupToken, name: "Tola Ade", role: "ADMIN" } }),
+    400,
+    "VALIDATION"
+  );
+  const newSignup = await api("POST", "/api/auth/signup/complete", {
+    body: { signupToken, name: "Tola Ade", role: "WORKER" },
+  });
+  assert.equal(newSignup.status, 200);
+  assert.equal(newSignup.body.user.phone, "+2348091110001");
+  assert.equal(newSignup.body.user.role, "WORKER");
+  const newWorkerToken = newSignup.body.token as string;
+  const newWorkerMe = await api("GET", "/api/workers/me", { token: newWorkerToken });
+  assert.equal(newWorkerMe.status, 200);
+  assert.equal(newWorkerMe.body.onboardingComplete, false);
+  assert.equal(newWorkerMe.body.tradeId, null);
+  assert.equal(newWorkerMe.body.verificationStatus, "UNVERIFIED");
+  ok("new worker signup via OTP -> signupToken -> account + worker shell");
+
+  // Customer tokens cannot use worker endpoints; workers cannot book.
+  expectError(await api("GET", "/api/workers/me", { token: adaToken }), 403, "FORBIDDEN");
+  const emekaToken = await login("08031110001");
+  const aishaToken = await login("08031110003");
+  ok("demo worker logins (Emeka, Aisha)");
+
+  // --- Search ---
+  const search = await api("GET", "/api/workers/search?tradeId=plumber&area=Surulere");
+  assert.equal(search.status, 200);
+  assert.deepEqual(search.body.center, { lat: 6.4969, lng: 3.3481, label: "Surulere" });
+  assert.ok(search.body.workers.length >= 2);
+  assert.equal(search.body.workers[0].id, "w1");
+  assert.ok(search.body.workers.every((w: any) => w.tradeId === "plumber" && w.verified === true));
+  const distances = search.body.workers.map((w: any) => w.distanceKm);
+  assert.deepEqual(distances, [...distances].sort((a, b) => a - b));
+  assert.ok(!search.body.workers.some((w: any) => w.name === "Tola Ade"), "unverified workers must not be searchable");
+
+  const byRating = await api("GET", "/api/workers/search?tradeId=plumber&area=Surulere&sort=rating");
+  const ratings = byRating.body.workers.map((w: any) => w.rating ?? -1);
+  assert.deepEqual(ratings, [...ratings].sort((a, b) => b - a));
+
+  const byCoords = await api("GET", "/api/workers/search?tradeId=plumber&lat=6.5&lng=3.35");
+  assert.equal(byCoords.status, 200);
+  assert.ok(byCoords.body.center.label.length > 0);
+  assert.ok(byCoords.body.workers.every((w: any) => typeof w.distanceKm === "number"));
+
+  expectError(await api("GET", "/api/workers/search?tradeId=nope&area=Yaba"), 400, "VALIDATION");
+  expectError(await api("GET", "/api/workers/search?tradeId=plumber&area=Atlantis"), 404, "AREA_NOT_FOUND");
+  expectError(await api("GET", "/api/workers/search?tradeId=plumber"), 400, "VALIDATION");
+
+  const profile = await api("GET", "/api/workers/w1");
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.name, "Emeka Okafor");
+  assert.equal(profile.body.tradeName, "Plumber");
+  assert.equal(profile.body.portfolio.length, 3);
+  assert.equal(profile.body.reviews.length, 14);
+  assert.ok(profile.body.reviews.every((r: any) => r.direction === "CUSTOMER_TO_WORKER"));
+  assert.ok(!("userId" in profile.body) && !("phone" in profile.body), "public profile must not leak private fields");
+  expectError(await api("GET", "/api/workers/wk_missing"), 404, "NOT_FOUND");
+  ok("worker search (area, coords, sorting, errors) + public profile");
+
+  // --- Booking lifecycle ---
+  const tomorrow = dateFromNow(1);
+  const bookingPayload = {
+    workerId: "w1",
+    description: "Kitchen tap is leaking badly under the sink cabinet.",
+    address: "14 Bode Thomas Street, Surulere, Lagos",
+    area: "Surulere",
+    scheduledDate: tomorrow,
+    scheduledTime: "10:00",
+    budget: 9000,
+  };
+  expectError(
+    await api("POST", "/api/bookings", { token: emekaToken, body: bookingPayload }),
+    403,
+    "FORBIDDEN"
+  );
+  expectError(
+    await api("POST", "/api/bookings", { token: adaToken, body: { ...bookingPayload, description: "short" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/bookings", {
+      token: adaToken,
+      body: { ...bookingPayload, scheduledDate: dateFromNow(-1) },
+    }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/bookings", { token: adaToken, body: { ...bookingPayload, budget: 100 } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/bookings", { token: adaToken, body: { ...bookingPayload, workerId: "wk_nope" } }),
+    404,
+    "NOT_FOUND"
+  );
+
+  const created = await api("POST", "/api/bookings", { token: adaToken, body: bookingPayload });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const booking = created.body;
+  assert.equal(booking.status, "REQUESTED");
+  assert.equal(booking.viewerRole, "CUSTOMER");
+  assert.match(booking.reference, /^HST-\d+$/);
+  assert.equal(booking.agreedPrice, null);
+  assert.equal(booking.commission, null);
+  assert.equal(booking.address, bookingPayload.address);
+  assert.equal(booking.customerPhone, "+2348022220001");
+
+  const workerSeesRequested = await api("GET", `/api/bookings/${booking.id}`, { token: emekaToken });
+  assert.equal(workerSeesRequested.status, 200);
+  assert.equal(workerSeesRequested.body.viewerRole, "WORKER");
+  assert.equal(workerSeesRequested.body.address, null, "address hidden from worker before accept");
+  assert.equal(workerSeesRequested.body.customerPhone, null, "phone hidden from worker before accept");
+  assert.equal(workerSeesRequested.body.counterpartyName, "Adaeze Obi");
+
+  // Only participants can view.
+  expectError(await api("GET", `/api/bookings/${booking.id}`, { token: aishaToken }), 403, "FORBIDDEN");
+  expectError(await api("GET", "/api/bookings/b_missing", { token: adaToken }), 404, "NOT_FOUND");
+
+  // Accept validations.
+  expectError(
+    await api("POST", `/api/bookings/${booking.id}/accept`, { token: adaToken, body: { price: 10000 } }),
+    403,
+    "FORBIDDEN"
+  );
+  expectError(
+    await api("POST", `/api/bookings/${booking.id}/accept`, { token: emekaToken, body: { price: 100 } }),
+    400,
+    "VALIDATION"
+  );
+  const accepted = await api("POST", `/api/bookings/${booking.id}/accept`, {
+    token: emekaToken,
+    body: { price: 10000 },
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.status, "ACCEPTED");
+  assert.equal(accepted.body.agreedPrice, 10000);
+  assert.equal(accepted.body.commission, 1000);
+  assert.equal(accepted.body.workerPayout, 9000);
+  assert.ok(accepted.body.acceptedAt);
+  assert.equal(accepted.body.address, bookingPayload.address, "worker sees address after accept");
+  assert.equal(accepted.body.customerPhone, "+2348022220001", "worker sees phone after accept");
+  expectError(
+    await api("POST", `/api/bookings/${booking.id}/accept`, { token: emekaToken, body: { price: 10000 } }),
+    409,
+    "INVALID_STATE"
+  );
+  ok("booking request -> accept with 10% commission split + privacy reveal");
+
+  // Wrong transitions.
+  expectError(
+    await api("POST", `/api/bookings/${booking.id}/complete`, { token: emekaToken }),
+    409,
+    "INVALID_STATE"
+  );
+  expectError(await api("POST", `/api/bookings/${booking.id}/start`, { token: adaToken }), 403, "FORBIDDEN");
+  expectError(
+    await api("POST", "/api/payments/initiate", { token: adaToken, body: { bookingId: booking.id } }),
+    409,
+    "INVALID_STATE"
+  );
+
+  const started = await api("POST", `/api/bookings/${booking.id}/start`, { token: emekaToken });
+  assert.equal(started.body.status, "IN_PROGRESS");
+  const completed = await api("POST", `/api/bookings/${booking.id}/complete`, { token: emekaToken });
+  assert.equal(completed.body.status, "COMPLETED");
+  ok("job start -> complete, invalid transitions rejected");
+
+  // Payment (mock Paystack).
+  expectError(
+    await api("POST", "/api/payments/initiate", { token: emekaToken, body: { bookingId: booking.id } }),
+    403,
+    "FORBIDDEN"
+  );
+  const init = await api("POST", "/api/payments/initiate", { token: adaToken, body: { bookingId: booking.id } });
+  assert.equal(init.status, 200, JSON.stringify(init.body));
+  assert.equal(init.body.mock, true);
+  assert.match(init.body.reference, /^PAY-\d+$/);
+  assert.equal(init.body.authorizationUrl, `/pay/${init.body.reference}`);
+  const initAgain = await api("POST", "/api/payments/initiate", { token: adaToken, body: { bookingId: booking.id } });
+  assert.equal(initAgain.body.reference, init.body.reference, "pending payment reference is reused");
+
+  expectError(
+    await api("POST", "/api/payments/verify", { token: emekaToken, body: { reference: init.body.reference } }),
+    403,
+    "FORBIDDEN"
+  );
+  expectError(
+    await api("POST", "/api/payments/verify", { token: adaToken, body: { reference: "PAY-000000" } }),
+    404,
+    "NOT_FOUND"
+  );
+  const paid = await api("POST", "/api/payments/verify", {
+    token: adaToken,
+    body: { reference: init.body.reference },
+  });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(paid.body.status, "PAID");
+  assert.equal(paid.body.paidAt != null, true);
+  assert.equal(paid.body.paymentReference, init.body.reference);
+  const paidAgain = await api("POST", "/api/payments/verify", {
+    token: adaToken,
+    body: { reference: init.body.reference },
+  });
+  assert.equal(paidAgain.status, 200);
+  assert.equal(paidAgain.body.status, "PAID");
+
+  const paymentRow = ctx.db
+    .prepare("SELECT * FROM payments WHERE reference = ?")
+    .get(init.body.reference) as { status: string; amount: number; commission: number; payout: number };
+  assert.equal(paymentRow.status, "paid");
+  assert.equal(paymentRow.amount, 10000);
+  assert.equal(paymentRow.commission, 1000);
+  assert.equal(paymentRow.payout, 9000);
+  ok("payment initiate -> verify -> PAID with recorded commission/payout");
+
+  // Two-sided ratings.
+  expectError(
+    await api("POST", `/api/bookings/${booking.id}/rate`, { token: adaToken, body: { rating: 6, comment: "" } }),
+    400,
+    "VALIDATION"
+  );
+  const ratedByCustomer = await api("POST", `/api/bookings/${booking.id}/rate`, {
+    token: adaToken,
+    body: { rating: 5, comment: "Fixed the leak in an hour. Excellent." },
+  });
+  assert.equal(ratedByCustomer.status, 200);
+  assert.equal(ratedByCustomer.body.status, "RATED");
+  assert.equal(ratedByCustomer.body.myReview.rating, 5);
+  assert.equal(ratedByCustomer.body.myReview.direction, "CUSTOMER_TO_WORKER");
+  assert.equal(ratedByCustomer.body.theirReview, null);
+  expectError(
+    await api("POST", `/api/bookings/${booking.id}/rate`, { token: adaToken, body: { rating: 4, comment: "" } }),
+    409,
+    "ALREADY_RATED"
+  );
+  const ratedByWorker = await api("POST", `/api/bookings/${booking.id}/rate`, {
+    token: emekaToken,
+    body: { rating: 5, comment: "Clear instructions, paid on time." },
+  });
+  assert.equal(ratedByWorker.status, 200);
+  assert.equal(ratedByWorker.body.status, "RATED");
+  assert.equal(ratedByWorker.body.myReview.direction, "WORKER_TO_CUSTOMER");
+  assert.equal(ratedByWorker.body.myReview.authorName, "Emeka Okafor");
+  assert.equal(ratedByWorker.body.theirReview.rating, 5);
+
+  const customerViewAfter = await api("GET", `/api/bookings/${booking.id}`, { token: adaToken });
+  assert.equal(customerViewAfter.body.myReview.direction, "CUSTOMER_TO_WORKER");
+  assert.equal(customerViewAfter.body.theirReview.direction, "WORKER_TO_CUSTOMER");
+  ok("two-sided ratings after payment, duplicate blocked");
+
+  // Worker stats reflect the paid job.
+  const emekaMe = await api("GET", "/api/workers/me", { token: emekaToken });
+  assert.equal(emekaMe.status, 200);
+  const paidRows = ctx.db
+    .prepare("SELECT agreed_price, paid_at FROM bookings WHERE worker_id = 'w1' AND paid_at IS NOT NULL")
+    .all() as unknown as { agreed_price: number; paid_at: string }[];
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const monthRows = paidRows.filter((row) => new Date(row.paid_at).getTime() >= monthStart.getTime());
+  const expectedTotal = 58 + paidRows.length;
+  assert.equal(emekaMe.body.stats.totalJobs, expectedTotal, "58 seeded + paid bookings");
+  assert.equal(emekaMe.body.stats.thisMonthJobs, monthRows.length);
+  assert.equal(
+    emekaMe.body.stats.thisMonthEarnings,
+    monthRows.reduce((sum, row) => sum + payoutFor(row.agreed_price), 0)
+  );
+  assert.equal(emekaMe.body.stats.ratingsCount, 15);
+  const w1 = await api("GET", "/api/workers/w1");
+  assert.equal(w1.body.jobsCompleted, expectedTotal);
+  assert.equal(w1.body.ratingsCount, 15);
+  assert.equal(w1.body.reviews[0].comment, "Fixed the leak in an hour. Excellent.");
+  ok("worker stats + public rating updated from paid booking");
+
+  // --- Decline / cancel / dispute flows ---
+  const b2 = (await api("POST", "/api/bookings", { token: adaToken, body: bookingPayload })).body;
+  const declined = await api("POST", `/api/bookings/${b2.id}/decline`, {
+    token: emekaToken,
+    body: { reason: "Fully booked this week" },
+  });
+  assert.equal(declined.body.status, "DECLINED");
+  assert.equal(declined.body.declineReason, "Fully booked this week");
+  expectError(
+    await api("POST", `/api/bookings/${b2.id}/rate`, { token: adaToken, body: { rating: 5, comment: "" } }),
+    409,
+    "INVALID_STATE"
+  );
+  // Rating a non-paid booking is rejected (seeded REQUESTED booking HST-2044 belongs to Aisha).
+  expectError(
+    await api("POST", "/api/bookings/b_seed_4/rate", { token: adaToken, body: { rating: 5, comment: "" } }),
+    409,
+    "INVALID_STATE"
+  );
+
+  const b3 = (await api("POST", "/api/bookings", { token: adaToken, body: bookingPayload })).body;
+  expectError(
+    await api("POST", `/api/bookings/${b3.id}/dispute`, { token: adaToken, body: { reason: "Not started yet" } }),
+    409,
+    "INVALID_STATE"
+  );
+  const cancelled = await api("POST", `/api/bookings/${b3.id}/cancel`, {
+    token: adaToken,
+    body: { reason: "Changed my mind" },
+  });
+  assert.equal(cancelled.body.status, "CANCELLED");
+  assert.equal(cancelled.body.cancelReason, "Changed my mind");
+
+  const b4 = (await api("POST", "/api/bookings", { token: adaToken, body: bookingPayload })).body;
+  await api("POST", `/api/bookings/${b4.id}/accept`, { token: emekaToken, body: { price: 8000 } });
+  expectError(
+    await api("POST", `/api/bookings/${b4.id}/dispute`, { token: adaToken, body: { reason: "bad" } }),
+    400,
+    "VALIDATION"
+  );
+  const disputed = await api("POST", `/api/bookings/${b4.id}/dispute`, {
+    token: adaToken,
+    body: { reason: "Worker stopped answering after accepting." },
+  });
+  assert.equal(disputed.body.status, "DISPUTED");
+  assert.ok(disputed.body.disputedAt);
+  expectError(
+    await api("POST", `/api/bookings/${b4.id}/dispute`, { token: adaToken, body: { reason: "Again and again" } }),
+    409,
+    "INVALID_STATE"
+  );
+  ok("decline, cancel, dispute flows");
+
+  // Booking list scoping + ordering.
+  const adaList = await api("GET", "/api/bookings", { token: adaToken });
+  assert.equal(adaList.status, 200);
+  assert.ok(adaList.body.length >= 8);
+  assert.ok(adaList.body.every((b: any) => b.viewerRole === "CUSTOMER"));
+  const createdTimes = adaList.body.map((b: any) => new Date(b.createdAt).getTime());
+  assert.deepEqual(createdTimes, [...createdTimes].sort((a, b) => b - a));
+  const emekaList = await api("GET", "/api/bookings", { token: emekaToken });
+  assert.ok(emekaList.body.every((b: any) => b.workerId === "w1" && b.viewerRole === "WORKER"));
+  assert.ok(emekaList.body.some((b: any) => b.id === "b_seed_3"));
+  ok("booking lists scoped to viewer and sorted newest first");
+
+  // --- Onboarding + verification for the new worker ---
+  const onboarding = {
+    tradeId: "tiler",
+    bio: "Precise floor and wall tiling across Ikeja and Maryland.",
+    area: "Ikeja",
+    lat: 6.6018,
+    lng: 3.3515,
+    rateFrom: 9000.4,
+    photoUrl: null,
+    portfolio: [{ id: "", url: null, label: "Living room floor tiles", color: "#c8f560" }],
+  };
+  expectError(
+    await api("PUT", "/api/workers/me", { token: newWorkerToken, body: { ...onboarding, tradeId: "astronaut" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("PUT", "/api/workers/me", { token: newWorkerToken, body: { ...onboarding, bio: "too short" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("PUT", "/api/workers/me", { token: newWorkerToken, body: { ...onboarding, rateFrom: 100 } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/workers/me/verification", {
+      token: newWorkerToken,
+      body: { idType: "NIN", idNumber: "12345678901", documentUrl: "http://x/y.png" },
+    }),
+    400,
+    "VALIDATION"
+  );
+  const onboarded = await api("PUT", "/api/workers/me", { token: newWorkerToken, body: onboarding });
+  assert.equal(onboarded.status, 200, JSON.stringify(onboarded.body));
+  assert.equal(onboarded.body.onboardingComplete, true);
+  assert.equal(onboarded.body.rateFrom, 9000);
+  assert.equal(onboarded.body.tradeId, "tiler");
+  assert.equal(onboarded.body.portfolio.length, 1);
+  assert.equal(onboarded.body.portfolio[0].label, "Living room floor tiles");
+  ok("worker onboarding saved (trade, bio, area, rate, portfolio)");
+
+  // Uploads: public portfolio image vs private ID document.
+  const publicForm = pngForm("portfolio");
+  expectError(await api("POST", "/api/uploads", { form: publicForm }), 401, "UNAUTHORIZED");
+  const publicUpload = await api("POST", "/api/uploads", { token: newWorkerToken, form: pngForm("portfolio") });
+  assert.equal(publicUpload.status, 200, JSON.stringify(publicUpload.body));
+  assert.match(publicUpload.body.url, new RegExp(`^${BASE}/uploads/[0-9a-f-]+\\.png$`));
+  const publicFetch = await fetch(publicUpload.body.url);
+  assert.equal(publicFetch.status, 200);
+  assert.equal(publicFetch.headers.get("content-type"), "image/png");
+
+  const idUpload = await api("POST", "/api/uploads", { token: newWorkerToken, form: pngForm("id", "nin.png") });
+  assert.equal(idUpload.status, 200, JSON.stringify(idUpload.body));
+  assert.match(idUpload.body.url, new RegExp(`^${BASE}/private/[0-9a-f-]+\\.png$`));
+  const privateFilename = idUpload.body.url.split("/").pop() as string;
+  const privatePath = path.join(tmpDir, "private-uploads", privateFilename);
+  assert.ok(fs.existsSync(privatePath), "ID document stored in private directory");
+  const privateFetch = await fetch(idUpload.body.url);
+  assert.equal(privateFetch.status, 404, "ID documents must never be served over HTTP");
+
+  const badType = await api("POST", "/api/uploads", {
+    token: newWorkerToken,
+    form: (() => {
+      const form = new FormData();
+      form.append("file", new File(["hello"], "note.txt", { type: "text/plain" }));
+      return form;
+    })(),
+  });
+  expectError(badType, 400, "UPLOAD_FAILED");
+  ok("uploads: public portfolio photo served, private ID document not served, non-image rejected");
+
+  // Verification submission.
+  expectError(
+    await api("POST", "/api/workers/me/verification", {
+      token: newWorkerToken,
+      body: { idType: "NIN", idNumber: "12", documentUrl: idUpload.body.url },
+    }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/workers/me/verification", {
+      token: newWorkerToken,
+      body: { idType: "NIN", idNumber: "12345678901", documentUrl: null },
+    }),
+    400,
+    "VALIDATION"
+  );
+  const RAW_ID = "12345678901";
+  const submitted = await api("POST", "/api/workers/me/verification", {
+    token: newWorkerToken,
+    body: { idType: "NIN", idNumber: RAW_ID, documentUrl: idUpload.body.url },
+  });
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+  assert.equal(submitted.body.verificationStatus, "PENDING");
+  assert.equal(submitted.body.verificationNote, null);
+  assert.ok(fs.existsSync(privatePath), "ID document kept only while manual review is pending");
+
+  const verificationColumns = (
+    ctx.db.prepare("PRAGMA table_info(verifications)").all() as unknown as Array<{ name: string }>
+  ).map((c) => c.name);
+  assert.ok(!verificationColumns.includes("id_number"), "raw ID number column must not exist");
+  const pendingRow = ctx.db
+    .prepare("SELECT * FROM verifications WHERE worker_id = (SELECT id FROM workers WHERE user_id = ?)")
+    .get(newSignup.body.user.id) as Record<string, unknown>;
+  assert.equal(pendingRow.status, "PENDING");
+  assert.equal(pendingRow.id_type, "NIN");
+  assert.ok(String(pendingRow.document_ref).startsWith("private:"));
+
+  // PENDING workers stay out of search.
+  const tilerBefore = await api("GET", "/api/workers/search?tradeId=tiler&area=Ikeja");
+  assert.ok(!tilerBefore.body.workers.some((w: any) => w.name === "Tola Ade"));
+  ok("verification submitted -> PENDING, raw ID number never stored");
+
+  // --- Admin back-office: login, overview stats, verification review ---
+  const ADMIN_EMAIL = "admin@hustla.ng";
+  const ADMIN_PASS = "smoke-admin-pass";
+  expectError(await api("POST", "/api/admin/login", { body: { email: ADMIN_EMAIL } }), 400, "VALIDATION");
+  expectError(
+    await api("POST", "/api/admin/login", { body: { email: ADMIN_EMAIL, password: "wrong-password" } }),
+    401,
+    "INVALID_CREDENTIALS"
+  );
+  expectError(
+    await api("POST", "/api/admin/login", { body: { email: "not-admin@hustla.ng", password: ADMIN_PASS } }),
+    401,
+    "INVALID_CREDENTIALS"
+  );
+  const adminLogin = await api("POST", "/api/admin/login", {
+    body: { email: "  ADMIN@Hustla.ng ", password: ADMIN_PASS },
+  });
+  assert.equal(adminLogin.status, 200, JSON.stringify(adminLogin.body));
+  assert.equal(adminLogin.body.email, ADMIN_EMAIL);
+  assert.equal(adminLogin.body.expiresInSeconds, 43200);
+  const adminToken = adminLogin.body.token as string;
+
+  expectError(await api("GET", "/api/admin/me"), 401, "UNAUTHORIZED");
+  expectError(await api("GET", "/api/admin/me", { token: adaToken }), 401, "UNAUTHORIZED");
+  expectError(await api("GET", "/api/admin/stats", { token: adaToken }), 401, "UNAUTHORIZED");
+  expectError(await api("GET", "/api/admin/verifications", { token: newWorkerToken }), 401, "UNAUTHORIZED");
+  expectError(await api("GET", "/api/workers/me", { token: adminToken }), 401, "UNAUTHORIZED");
+  const adminMe = await api("GET", "/api/admin/me", { token: adminToken });
+  assert.equal(adminMe.status, 200);
+  assert.equal(adminMe.body.email, ADMIN_EMAIL);
+  ok("admin login, admin-only token; user tokens rejected by admin endpoints and vice versa");
+
+  // Overview stats mirror the database.
+  const paidTotals = ctx.db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS collected, COALESCE(SUM(commission), 0) AS commission,
+              COALESCE(SUM(payout), 0) AS payouts FROM payments WHERE status = 'paid'`
+    )
+    .get() as { n: number; collected: number; commission: number; payouts: number };
+  const stats = await api("GET", "/api/admin/stats", { token: adminToken });
+  assert.equal(stats.status, 200, JSON.stringify(stats.body));
+  assert.equal(stats.body.pendingVerifications, 1);
+  assert.equal(stats.body.openDisputes, 1);
+  assert.equal(stats.body.workers.pending, 1);
+  assert.equal(
+    stats.body.workers.total,
+    stats.body.workers.unverified + stats.body.workers.pending + stats.body.workers.verified + stats.body.workers.rejected
+  );
+  assert.equal(stats.body.bookings.byStatus.DISPUTED, 1);
+  assert.equal(
+    stats.body.bookings.total,
+    Object.values(stats.body.bookings.byStatus as Record<string, number>).reduce((sum, n) => sum + n, 0)
+  );
+  assert.equal(stats.body.users.total, stats.body.users.customers + stats.body.users.workers);
+  assert.equal(stats.body.money.collected, paidTotals.collected);
+  assert.equal(stats.body.money.commission, paidTotals.commission);
+  assert.equal(stats.body.money.payouts, paidTotals.payouts);
+  assert.equal(stats.body.money.paidCount, paidTotals.n);
+  assert.ok(stats.body.money.collected >= 10000, "includes the paid booking from this run");
+  ok("admin stats: users, workers, bookings, money, pending queue, open disputes");
+
+  // Verification queue: PENDING list + authenticated view of the private ID document.
+  const queue = await api("GET", "/api/admin/verifications", { token: adminToken });
+  assert.equal(queue.status, 200, JSON.stringify(queue.body));
+  const pendingTola = queue.body.verifications.find((v: any) => v.workerName === "Tola Ade");
+  assert.ok(pendingTola, "new worker's pending verification appears in the queue");
+  assert.equal(pendingTola.status, "PENDING");
+  assert.equal(pendingTola.idType, "NIN");
+  assert.equal(pendingTola.hasDocument, true);
+  assert.equal(pendingTola.tradeId, "tiler");
+  assert.equal(pendingTola.tradeName, "Tiler");
+  assert.equal(pendingTola.area, "Ikeja");
+  assert.equal(pendingTola.workerPhone, "+2348091110001");
+  assert.equal(pendingTola.note, null);
+  assert.ok(pendingTola.createdAt);
+  assert.equal(pendingTola.reviewedAt, null);
+
+  expectError(await api("GET", "/api/admin/verifications/abc/document", { token: adminToken }), 404, "NOT_FOUND");
+  expectError(await api("GET", "/api/admin/verifications/99999/document", { token: adminToken }), 404, "NOT_FOUND");
+  expectError(await api("GET", `/api/admin/verifications/${pendingTola.id}/document`), 401, "UNAUTHORIZED");
+  expectError(
+    await api("GET", `/api/admin/verifications/${pendingTola.id}/document`, { token: adaToken }),
+    401,
+    "UNAUTHORIZED"
+  );
+  const docRes = await fetch(`${BASE}/api/admin/verifications/${pendingTola.id}/document`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(docRes.status, 200);
+  assert.equal(docRes.headers.get("content-type"), "image/png");
+  assert.equal(docRes.headers.get("cache-control"), "no-store");
+  assert.equal(docRes.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(Buffer.from(await docRes.arrayBuffer()), PNG_1X1);
+  ok("admin verification queue lists pending worker; ID document viewable by admin only");
+
+  // Approve -> VERIFIED, document deleted, worker goes live in search.
+  expectError(await api("POST", `/api/admin/verifications/${pendingTola.id}/approve`, { token: adaToken }), 401, "UNAUTHORIZED");
+  expectError(await api("POST", "/api/admin/verifications/99999/approve", { token: adminToken }), 404, "NOT_FOUND");
+  const approvedAdmin = await api("POST", `/api/admin/verifications/${pendingTola.id}/approve`, { token: adminToken });
+  assert.equal(approvedAdmin.status, 200, JSON.stringify(approvedAdmin.body));
+  assert.equal(approvedAdmin.body.status, "VERIFIED");
+  assert.equal(approvedAdmin.body.hasDocument, false);
+  assert.equal(approvedAdmin.body.note, null);
+  assert.ok(approvedAdmin.body.reviewedAt);
+  assert.ok(!fs.existsSync(privatePath), "ID document deleted after admin approval");
+  const approvedTolaMe = await api("GET", "/api/workers/me", { token: newWorkerToken });
+  assert.equal(approvedTolaMe.body.verificationStatus, "VERIFIED");
+  assert.equal(approvedTolaMe.body.verificationNote, null);
+  expectError(
+    await api("POST", `/api/admin/verifications/${pendingTola.id}/approve`, { token: adminToken }),
+    409,
+    "INVALID_STATE"
+  );
+  expectError(
+    await api("POST", `/api/admin/verifications/${pendingTola.id}/reject`, {
+      token: adminToken,
+      body: { note: "Too late" },
+    }),
+    409,
+    "INVALID_STATE"
+  );
+  expectError(
+    await api("GET", `/api/admin/verifications/${pendingTola.id}/document`, { token: adminToken }),
+    404,
+    "NOT_FOUND"
+  );
+  const tilerAfterAdminApprove = await api("GET", "/api/workers/search?tradeId=tiler&area=Ikeja");
+  const foundByAdmin = tilerAfterAdminApprove.body.workers.find((w: any) => w.name === "Tola Ade");
+  assert.ok(foundByAdmin, "admin-approved worker is discoverable");
+  assert.equal(foundByAdmin.verified, true);
+  assert.equal(foundByAdmin.rateFrom, 9000);
+  assert.equal(foundByAdmin.distanceKm, 0);
+  const verifiedList = await api("GET", "/api/admin/verifications?status=VERIFIED", { token: adminToken });
+  assert.ok(verifiedList.body.verifications.some((v: any) => v.id === pendingTola.id));
+  expectError(await api("GET", "/api/admin/verifications?status=BOGUS", { token: adminToken }), 400, "VALIDATION");
+  ok("admin approve -> VERIFIED, document deleted, worker discoverable, re-decision blocked");
+
+  // Reject path: resubmission with a fresh document, rejected with a reason.
+  const idUpload2 = await api("POST", "/api/uploads", { token: newWorkerToken, form: pngForm("id", "nin-2.png") });
+  assert.equal(idUpload2.status, 200, JSON.stringify(idUpload2.body));
+  const privatePath2 = path.join(tmpDir, "private-uploads", idUpload2.body.url.split("/").pop() as string);
+  assert.ok(fs.existsSync(privatePath2), "second ID document stored privately");
+  const submitted2 = await api("POST", "/api/workers/me/verification", {
+    token: newWorkerToken,
+    body: { idType: "NIN", idNumber: RAW_ID, documentUrl: idUpload2.body.url },
+  });
+  assert.equal(submitted2.status, 200, JSON.stringify(submitted2.body));
+  assert.equal(submitted2.body.verificationStatus, "PENDING");
+  const queue2 = await api("GET", "/api/admin/verifications", { token: adminToken });
+  const pending2 = queue2.body.verifications.find((v: any) => v.workerName === "Tola Ade" && v.status === "PENDING");
+  assert.ok(pending2, "resubmission appears as a new pending verification");
+  assert.notEqual(pending2.id, pendingTola.id);
+  assert.equal(pending2.hasDocument, true);
+  expectError(
+    await api("POST", `/api/admin/verifications/${pending2.id}/reject`, { token: adminToken, body: { note: "no" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", `/api/admin/verifications/${pending2.id}/reject`, {
+      token: adminToken,
+      body: { note: "x".repeat(301) },
+    }),
+    400,
+    "VALIDATION"
+  );
+  const REJECT_NOTE = "Photo is blurry, please retake it in good light.";
+  const rejectedAdmin = await api("POST", `/api/admin/verifications/${pending2.id}/reject`, {
+    token: adminToken,
+    body: { note: REJECT_NOTE },
+  });
+  assert.equal(rejectedAdmin.status, 200, JSON.stringify(rejectedAdmin.body));
+  assert.equal(rejectedAdmin.body.status, "REJECTED");
+  assert.equal(rejectedAdmin.body.note, REJECT_NOTE);
+  assert.equal(rejectedAdmin.body.hasDocument, false);
+  assert.ok(rejectedAdmin.body.reviewedAt);
+  assert.ok(!fs.existsSync(privatePath2), "ID document deleted after admin rejection");
+  const rejectedMe = await api("GET", "/api/workers/me", { token: newWorkerToken });
+  assert.equal(rejectedMe.body.verificationStatus, "REJECTED");
+  assert.equal(rejectedMe.body.verificationNote, REJECT_NOTE);
+  const tilerWhileRejected = await api("GET", "/api/workers/search?tradeId=tiler&area=Ikeja");
+  assert.ok(
+    !tilerWhileRejected.body.workers.some((w: any) => w.name === "Tola Ade"),
+    "rejected worker is not discoverable"
+  );
+  const rejectedList = await api("GET", "/api/admin/verifications?status=REJECTED", { token: adminToken });
+  assert.ok(rejectedList.body.verifications.some((v: any) => v.id === pending2.id));
+  const allVerifications = await api("GET", "/api/admin/verifications?status=ALL", { token: adminToken });
+  assert.ok(allVerifications.body.verifications.some((v: any) => v.id === pendingTola.id));
+  ok("admin reject with reason -> REJECTED + note shown to worker, document deleted");
+
+  // Demo approve (resubmission): flips to VERIFIED, deletes the retained ID document, makes worker searchable.
+  const idUpload3 = await api("POST", "/api/uploads", { token: newWorkerToken, form: pngForm("id", "nin-3.png") });
+  assert.equal(idUpload3.status, 200, JSON.stringify(idUpload3.body));
+  const privatePath3 = path.join(tmpDir, "private-uploads", idUpload3.body.url.split("/").pop() as string);
+  const submitted3 = await api("POST", "/api/workers/me/verification", {
+    token: newWorkerToken,
+    body: { idType: "NIN", idNumber: RAW_ID, documentUrl: idUpload3.body.url },
+  });
+  assert.equal(submitted3.body.verificationStatus, "PENDING");
+  assert.ok(fs.existsSync(privatePath3), "ID document kept only while manual review is pending");
+  const approved = await api("POST", "/api/workers/me/demo-approve", { token: newWorkerToken });
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.verificationStatus, "VERIFIED");
+  assert.ok(!fs.existsSync(privatePath3), "ID document deleted once verification is decided");
+  const decidedRow = ctx.db
+    .prepare(
+      "SELECT * FROM verifications WHERE worker_id = (SELECT id FROM workers WHERE user_id = ?) ORDER BY id DESC LIMIT 1"
+    )
+    .get(newSignup.body.user.id) as Record<string, unknown>;
+  assert.equal(decidedRow.status, "VERIFIED");
+  assert.equal(decidedRow.document_ref, null);
+  assert.ok(decidedRow.reviewed_at);
+
+  const tilerAfter = await api("GET", "/api/workers/search?tradeId=tiler&area=Ikeja");
+  const found = tilerAfter.body.workers.find((w: any) => w.name === "Tola Ade");
+  assert.ok(found, "verified worker is now discoverable");
+  assert.equal(found.verified, true);
+  assert.equal(found.rateFrom, 9000);
+  assert.equal(found.rating, null);
+  assert.equal(found.ratingsCount, 0);
+  assert.equal(found.distanceKm, 0);
+  ok("demo-approve -> VERIFIED, ID document deleted, worker discoverable");
+
+  // Raw ID number must not appear anywhere in the SQLite files.
+  for (const suffix of ["", "-wal"]) {
+    const file = `${config.databasePath}${suffix}`;
+    if (fs.existsSync(file)) {
+      const bytes = fs.readFileSync(file);
+      assert.equal(bytes.includes(Buffer.from(RAW_ID)), false, `raw ID number leaked into ${path.basename(file)}`);
+    }
+  }
+  ok("database bytes contain no trace of the raw ID number");
+
+  // Availability toggle.
+  const unavailable = await api("PATCH", "/api/workers/me/availability", {
+    token: newWorkerToken,
+    body: { available: false },
+  });
+  assert.equal(unavailable.body.available, false);
+  const availableAgain = await api("PATCH", "/api/workers/me/availability", {
+    token: newWorkerToken,
+    body: { available: true },
+  });
+  assert.equal(availableAgain.body.available, true);
+  ok("worker availability toggle");
+
+  // --- Admin: disputes ---
+  expectError(await api("GET", "/api/admin/disputes?status=nope", { token: adminToken }), 400, "VALIDATION");
+  const openDisputesRes = await api("GET", "/api/admin/disputes", { token: adminToken });
+  assert.equal(openDisputesRes.status, 200, JSON.stringify(openDisputesRes.body));
+  const openB4 = openDisputesRes.body.disputes.find((d: any) => d.id === b4.id);
+  assert.ok(openB4, "disputed booking appears in the open disputes queue");
+  assert.equal(openB4.status, "DISPUTED");
+  assert.equal(openB4.disputeReason, "Worker stopped answering after accepting.");
+  assert.equal(openB4.statusBeforeDispute, "ACCEPTED");
+  assert.equal(openB4.disputeOutcome, null);
+  assert.equal(openB4.resolvedAt, null);
+  assert.equal(openB4.customerName, "Adaeze Obi");
+  assert.equal(openB4.workerId, "w1");
+  assert.equal(openB4.agreedPrice, 8000);
+  assert.equal(openB4.commission, 800);
+  assert.equal(openB4.workerPayout, 7200);
+  expectError(
+    await api("POST", "/api/admin/disputes/b_missing/resolve", { token: adminToken, body: { outcome: "WORKER" } }),
+    404,
+    "NOT_FOUND"
+  );
+  expectError(
+    await api("POST", `/api/admin/disputes/${b4.id}/resolve`, { token: adminToken, body: { outcome: "SPLIT" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", `/api/admin/disputes/${b4.id}/resolve`, { token: emekaToken, body: { outcome: "WORKER" } }),
+    401,
+    "UNAUTHORIZED"
+  );
+
+  // Favour worker -> booking restored to the status it had before the dispute.
+  const restoredByAdmin = await api("POST", `/api/admin/disputes/${b4.id}/resolve`, {
+    token: adminToken,
+    body: { outcome: "WORKER", note: "Worker shared chat logs; customer went quiet." },
+  });
+  assert.equal(restoredByAdmin.status, 200, JSON.stringify(restoredByAdmin.body));
+  assert.equal(restoredByAdmin.body.status, "ACCEPTED");
+  assert.equal(restoredByAdmin.body.disputeOutcome, "WORKER");
+  assert.equal(restoredByAdmin.body.disputeNote, "Worker shared chat logs; customer went quiet.");
+  assert.ok(restoredByAdmin.body.resolvedAt);
+  expectError(
+    await api("POST", `/api/admin/disputes/${b4.id}/resolve`, { token: adminToken, body: { outcome: "DISMISSED" } }),
+    409,
+    "INVALID_STATE"
+  );
+  const openAfterResolve = await api("GET", "/api/admin/disputes", { token: adminToken });
+  assert.ok(!openAfterResolve.body.disputes.some((d: any) => d.id === b4.id), "resolved dispute leaves the open queue");
+  const resolvedList = await api("GET", "/api/admin/disputes?status=resolved", { token: adminToken });
+  assert.ok(resolvedList.body.disputes.some((d: any) => d.id === b4.id && d.disputeOutcome === "WORKER"));
+  const allDisputes = await api("GET", "/api/admin/disputes?status=all", { token: adminToken });
+  assert.ok(allDisputes.body.disputes.some((d: any) => d.id === b4.id));
+
+  // Reported again -> favour customer -> booking cancelled (refunds handled manually).
+  const redisputed = await api("POST", `/api/bookings/${b4.id}/dispute`, {
+    token: emekaToken,
+    body: { reason: "Customer refused to let me in." },
+  });
+  assert.equal(redisputed.status, 200, JSON.stringify(redisputed.body));
+  assert.equal(redisputed.body.status, "DISPUTED");
+  const cancelledByAdmin = await api("POST", `/api/admin/disputes/${b4.id}/resolve`, {
+    token: adminToken,
+    body: { outcome: "CUSTOMER", note: "Refund approved; refunding the customer manually." },
+  });
+  assert.equal(cancelledByAdmin.status, 200, JSON.stringify(cancelledByAdmin.body));
+  assert.equal(cancelledByAdmin.body.status, "CANCELLED");
+  assert.equal(cancelledByAdmin.body.cancelReason, "Cancelled after dispute review");
+  assert.ok(cancelledByAdmin.body.cancelledAt);
+  assert.equal(cancelledByAdmin.body.disputeOutcome, "CUSTOMER");
+  assert.equal(cancelledByAdmin.body.disputeNote, "Refund approved; refunding the customer manually.");
+  assert.ok(cancelledByAdmin.body.resolvedAt);
+  const customerSeesCancelled = await api("GET", `/api/bookings/${b4.id}`, { token: adaToken });
+  assert.equal(customerSeesCancelled.body.status, "CANCELLED");
+  ok("dispute outcomes: worker-favoured restores previous status, customer-favoured cancels booking");
+
+  // --- Admin: workers (list, filters, suspend, availability) ---
+  const allWorkersRes = await api("GET", "/api/admin/workers", { token: adminToken });
+  assert.equal(allWorkersRes.status, 200, JSON.stringify(allWorkersRes.body));
+  const emekaAdmin = allWorkersRes.body.workers.find((w: any) => w.id === "w1");
+  assert.ok(emekaAdmin);
+  assert.equal(emekaAdmin.name, "Emeka Okafor");
+  assert.equal(emekaAdmin.phone, "+2348031110001");
+  assert.equal(emekaAdmin.tradeId, "plumber");
+  assert.equal(emekaAdmin.verificationStatus, "VERIFIED");
+  assert.equal(emekaAdmin.suspended, false);
+  const tolaAdmin = allWorkersRes.body.workers.find((w: any) => w.name === "Tola Ade");
+  assert.ok(tolaAdmin);
+  assert.equal(tolaAdmin.verificationStatus, "VERIFIED");
+  assert.equal(tolaAdmin.tradeId, "tiler");
+  assert.equal(tolaAdmin.rateFrom, 9000);
+  assert.equal(tolaAdmin.area, "Ikeja");
+  assert.equal(tolaAdmin.phone, "+2348091110001");
+  const verifiedWorkers = await api("GET", "/api/admin/workers?status=VERIFIED", { token: adminToken });
+  assert.ok(verifiedWorkers.body.workers.every((w: any) => w.verificationStatus === "VERIFIED"));
+  assert.ok(verifiedWorkers.body.workers.some((w: any) => w.name === "Tola Ade"));
+  const pendingWorkers = await api("GET", "/api/admin/workers?status=PENDING", { token: adminToken });
+  assert.ok(pendingWorkers.body.workers.every((w: any) => w.verificationStatus === "PENDING"));
+  const searchedWorkers = await api("GET", "/api/admin/workers?q=tola", { token: adminToken });
+  assert.ok(searchedWorkers.body.workers.length >= 1);
+  assert.ok(
+    searchedWorkers.body.workers.every((w: any) => `${w.name} ${w.area} ${w.tradeName}`.toLowerCase().includes("tola"))
+  );
+  expectError(await api("GET", "/api/admin/workers?status=NOPE", { token: adminToken }), 400, "VALIDATION");
+  expectError(await api("PATCH", "/api/admin/workers/wk_missing", { token: adminToken, body: { suspended: true } }), 404, "NOT_FOUND");
+  expectError(await api("PATCH", "/api/admin/workers/w1", { token: adminToken, body: {} }), 400, "VALIDATION");
+
+  const searchableBeforeSuspend = await api("GET", "/api/workers/search?tradeId=plumber&area=Surulere");
+  assert.ok(searchableBeforeSuspend.body.workers.some((w: any) => w.id === "w1"));
+  const suspendedRes = await api("PATCH", "/api/admin/workers/w1", { token: adminToken, body: { suspended: true } });
+  assert.equal(suspendedRes.status, 200, JSON.stringify(suspendedRes.body));
+  assert.equal(suspendedRes.body.suspended, true);
+  assert.equal(suspendedRes.body.available, emekaAdmin.available);
+  const searchWhileSuspended = await api("GET", "/api/workers/search?tradeId=plumber&area=Surulere");
+  assert.ok(!searchWhileSuspended.body.workers.some((w: any) => w.id === "w1"), "suspended worker hidden from search");
+  expectError(await api("GET", "/api/workers/w1"), 404, "NOT_FOUND");
+  expectError(
+    await api("POST", "/api/bookings", { token: adaToken, body: bookingPayload }),
+    404,
+    "NOT_FOUND"
+  );
+  const statsWhileSuspended = await api("GET", "/api/admin/stats", { token: adminToken });
+  assert.equal(statsWhileSuspended.body.workers.suspended, 1);
+  const workerViewWhileSuspended = await api("GET", "/api/workers/me", { token: emekaToken });
+  assert.equal(workerViewWhileSuspended.status, 200, "suspended worker can still open their account");
+
+  const unsuspendedRes = await api("PATCH", "/api/admin/workers/w1", { token: adminToken, body: { suspended: false } });
+  assert.equal(unsuspendedRes.body.suspended, false);
+  const searchAfterUnsuspend = await api("GET", "/api/workers/search?tradeId=plumber&area=Surulere");
+  assert.ok(searchAfterUnsuspend.body.workers.some((w: any) => w.id === "w1"));
+  assert.equal((await api("GET", "/api/workers/w1")).status, 200);
+  const flippedAvailability = await api("PATCH", "/api/admin/workers/w1", {
+    token: adminToken,
+    body: { available: !emekaAdmin.available },
+  });
+  assert.equal(flippedAvailability.body.available, !emekaAdmin.available);
+  assert.equal((await api("GET", "/api/workers/me", { token: emekaToken })).body.available, !emekaAdmin.available);
+  await api("PATCH", "/api/admin/workers/w1", { token: adminToken, body: { available: emekaAdmin.available } });
+  ok("admin workers: list/filter/search, suspend hides worker everywhere, unsuspend + availability toggle");
+
+  // --- Admin: bookings ---
+  expectError(await api("GET", "/api/admin/bookings?status=NOPE", { token: adminToken }), 400, "VALIDATION");
+  const allBookingsRes = await api("GET", "/api/admin/bookings", { token: adminToken });
+  assert.equal(allBookingsRes.status, 200, JSON.stringify(allBookingsRes.body));
+  assert.ok(allBookingsRes.body.bookings.length >= 8);
+  const b4Admin = allBookingsRes.body.bookings.find((b: any) => b.id === b4.id);
+  assert.ok(b4Admin);
+  assert.equal(b4Admin.status, "CANCELLED");
+  assert.equal(b4Admin.agreedPrice, 8000);
+  assert.equal(b4Admin.commission, 800);
+  assert.equal(b4Admin.workerPayout, 7200);
+  assert.equal(b4Admin.disputeOutcome, "CUSTOMER");
+  assert.equal(b4Admin.customerName, "Adaeze Obi");
+  assert.equal(b4Admin.workerName, "Emeka Okafor");
+  const cancelledOnly = await api("GET", "/api/admin/bookings?status=CANCELLED", { token: adminToken });
+  assert.ok(cancelledOnly.body.bookings.every((b: any) => b.status === "CANCELLED"));
+  assert.ok(cancelledOnly.body.bookings.some((b: any) => b.id === b4.id));
+  const ratedOnly = await api("GET", "/api/admin/bookings?status=RATED", { token: adminToken });
+  assert.ok(ratedOnly.body.bookings.some((b: any) => b.id === booking.id));
+  assert.ok(ratedOnly.body.bookings.every((b: any) => b.status === "RATED"));
+  const refSearch = await api("GET", `/api/admin/bookings?q=${b4.reference}`, { token: adminToken });
+  assert.ok(refSearch.body.bookings.some((b: any) => b.id === b4.id));
+  const b4Detail = await api("GET", `/api/admin/bookings/${b4.id}`, { token: adminToken });
+  assert.equal(b4Detail.status, 200);
+  assert.equal(b4Detail.body.id, b4.id);
+  assert.equal(b4Detail.body.address, bookingPayload.address);
+  assert.equal(b4Detail.body.workerId, "w1");
+  assert.equal(b4Detail.body.disputeReason, "Customer refused to let me in.");
+  assert.equal(b4Detail.body.statusBeforeDispute, "ACCEPTED");
+  expectError(await api("GET", "/api/admin/bookings/b_missing", { token: adminToken }), 404, "NOT_FOUND");
+  ok("admin bookings: list, status + search filters, detail with dispute resolution");
+
+  // --- Admin: payments ledger ---
+  const ledger = await api("GET", "/api/admin/payments", { token: adminToken });
+  assert.equal(ledger.status, 200, JSON.stringify(ledger.body));
+  const ourPayment = ledger.body.payments.find((p: any) => p.reference === init.body.reference);
+  assert.ok(ourPayment, "paid payment appears in the ledger");
+  assert.equal(ourPayment.bookingId, booking.id);
+  assert.equal(ourPayment.bookingReference, booking.reference);
+  assert.equal(ourPayment.customerName, "Adaeze Obi");
+  assert.equal(ourPayment.workerName, "Emeka Okafor");
+  assert.equal(ourPayment.amount, 10000);
+  assert.equal(ourPayment.commission, 1000);
+  assert.equal(ourPayment.payout, 9000);
+  assert.equal(ourPayment.status, "paid");
+  assert.equal(ourPayment.provider, "mock");
+  assert.ok(ourPayment.paidAt);
+  assert.equal(ledger.body.totals.collected, paidTotals.collected);
+  assert.equal(ledger.body.totals.commission, paidTotals.commission);
+  assert.equal(ledger.body.totals.payouts, paidTotals.payouts);
+  assert.equal(ledger.body.totals.collected - ledger.body.totals.commission, ledger.body.totals.payouts);
+  const paidLedger = await api("GET", "/api/admin/payments?status=paid", { token: adminToken });
+  assert.ok(paidLedger.body.payments.every((p: any) => p.status === "paid"));
+  assert.ok(paidLedger.body.payments.some((p: any) => p.reference === init.body.reference));
+  const pendingLedger = await api("GET", "/api/admin/payments?status=pending", { token: adminToken });
+  assert.ok(pendingLedger.body.payments.every((p: any) => p.status === "pending"));
+  assert.equal(pendingLedger.body.totals.collected, ledger.body.totals.collected, "totals always cover paid payments");
+  expectError(await api("GET", "/api/admin/payments?status=bogus", { token: adminToken }), 400, "VALIDATION");
+  ok("admin payments ledger: rows, paid totals, status filters");
+
+  // Profile name update mirrors onto the worker record.
+  const renamed = await api("PATCH", "/api/me", { token: emekaToken, body: { name: "Emeka O. Okafor" } });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.name, "Emeka O. Okafor");
+  const renamedProfile = await api("GET", "/api/workers/w1");
+  assert.equal(renamedProfile.body.name, "Emeka O. Okafor");
+  expectError(await api("PATCH", "/api/me", { token: emekaToken, body: { name: "E" } }), 400, "VALIDATION");
+  ok("PATCH /me updates name on user + worker");
+
+  // Malformed JSON body.
+  const malformed = await fetch(`${BASE}/api/waitlist`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{not json",
+  });
+  assert.equal(malformed.status, 400);
+  const malformedBody = (await malformed.json()) as { error?: { code?: string } };
+  assert.equal(malformedBody.error?.code, "BAD_REQUEST");
+  ok("malformed JSON returns BAD_REQUEST");
+
+  console.log(`\nAll ${step} smoke checks passed.`);
+}
+
+run()
+  .then(() => {
+    server.close();
+    ctx.db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    process.exit(0);
+  })
+  .catch((error) => {
+    console.error("\nSMOKE TEST FAILED:\n", error);
+    server.close();
+    try {
+      ctx.db.close();
+    } catch {
+      // ignore
+    }
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+    process.exit(1);
+  });

@@ -1,0 +1,91 @@
+# Hustla
+
+Mobile-first marketplace connecting customers in Nigeria with verified skilled workers (plumbers, electricians, tailors, mechanics and more). Search → verify → book → pay on completion → rate.
+
+The project is split into separate applications that talk only over HTTP:
+
+| App | Folder | Port | What it is |
+| --- | --- | --- | --- |
+| Customer + worker app | [`frontend/`](frontend) | 3000 | Next.js PWA (installable). The app customers and workers use. |
+| API server | [`backend/`](backend) | 4000 | Node + TypeScript + Express. Auth, search, bookings, payments, uploads, verification, admin API. |
+| Admin app | [`admin/`](admin) | 3001 | Next.js back-office: ID verification queue, disputes, workers, bookings, payments. |
+
+## Quick start (development)
+
+Three terminals, no external services or API keys needed:
+
+```bash
+# terminal 1 — API on http://localhost:4000 (SQLite + seeded demo data)
+cd backend
+pnpm install
+pnpm dev
+
+# terminal 2 — customer/worker app on http://localhost:3000
+cd frontend
+pnpm install
+cp .env.example .env.local   # already present: live mode pointing at localhost:4000
+pnpm dev
+
+# terminal 3 — admin back-office on http://localhost:3001
+cd admin
+pnpm install
+pnpm dev
+```
+
+Open http://localhost:3000 for the app and http://localhost:3001 for the admin back-office.
+
+- **Login code:** any valid Nigerian phone number works; the dev OTP is always `123456` (also shown on the verify screen in dev).
+- **Demo accounts** (chips on the login page):
+  - Customer — Adaeze Obi `0802 222 0001`
+  - Worker — Emeka Okafor (plumber, Surulere) `0803 111 0001`
+  - Worker — Aisha Bello (tailor, Yaba) `0803 111 0003`
+- Any other number creates a new account. New workers go through onboarding (trade, area, rate, past-work photos) and ID verification; the dashboard has a **“Demo: approve me now”** button while the backend runs with `ALLOW_DEMO_APPROVE=true`.
+- **Admin login** (http://localhost:3001): `admin@hustla.ng` / `hustla-admin` (dev defaults, also shown on the login screen while `NEXT_PUBLIC_DEMO_HINT=1`).
+
+### Mock mode
+
+The frontend can also run with no backend at all: set `NEXT_PUBLIC_API_MODE=mock` (the default if the variable is unset) and the same flows run against an in-browser sample store. The API contract is identical.
+
+## What is in v1
+
+- Phone + OTP signup/login, choosing Customer or Worker
+- Worker onboarding: trade, service area, starting rate, past-work photos, profile photo
+- ID verification (result stored, never the raw ID number) with a Verified badge; only Verified workers appear in search
+- Nearby search by trade and area or GPS, sorted by nearest / top rated / available now, with map
+- Booking lifecycle: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → RATED`, plus `DECLINED`, `CANCELLED`, `DISPUTED`
+- Pay on completion via Paystack with automatic 10% commission / 90% worker payout
+- Two-sided ratings only after a paid booking
+- Reports/disputes on bookings
+
+Admin back-office (`admin/`, separate app, admin-only login):
+
+- **Overview** — users, workers by verification status, bookings by status, money collected, 10% commission, worker payouts, pending payments, pending verifications, open disputes
+- **Verifications** — review pending worker IDs (document shown only through the authenticated admin API), approve (worker goes live, document deleted) or reject with a reason (worker can resubmit, document deleted)
+- **Disputes** — open/resolved disputed bookings with timeline, payment state and money breakdown; resolve by favouring the customer (booking cancelled, refunds handled manually), favouring the worker (status restored) or dismissing, with a note
+- **Workers** — search/filter, availability, suspend/unsuspend (suspended workers are hidden from search and cannot be booked)
+- **Bookings** — filter by status, search, open a full booking detail with timeline
+- **Payments** — ledger with reference, booking, amounts, commission, payout and status
+
+Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
+
+## Privacy (NDPA 2023 / GAID 2025)
+
+- ID verification stores the **result only** — the raw ID number is never saved or logged.
+- ID document photos are stored privately (not web-served) and deleted as soon as verification is decided; instant checks, demo-approve and admin approve/reject delete them immediately. Until a decision they are readable only by a signed-in admin.
+- A worker sees the customer's exact address and phone only after accepting the booking.
+- No background or live location tracking — only the worker's chosen service area.
+- Card details go straight to Paystack's hosted checkout; the API never sees them.
+
+## Going to production
+
+- **Backend**: set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, `SMS_PROVIDER=termii` + `TERMII_API_KEY`, `PAYMENT_PROVIDER=paystack` + `PAYSTACK_SECRET_KEY`, `ID_VERIFY_PROVIDER=manual` (admin review), `ALLOW_DEMO_APPROVE=false`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters — the server refuses to start without them). Point `ADMIN_URL` at the deployed admin origin. `backend/db/schema.sql` has the PostgreSQL + PostGIS schema (e.g. Supabase) for the managed database. See [`backend/README.md`](backend/README.md) for the full env reference and endpoint list.
+- **Frontend**: set `NEXT_PUBLIC_API_MODE=live`, `NEXT_PUBLIC_API_URL=https://<api-host>/api`, drop `NEXT_PUBLIC_DEMO_TOOLS`, and deploy to Vercel. Point the backend's `FRONTEND_URL` / `CORS_ORIGINS` at the deployed origin.
+- **Admin**: set `NEXT_PUBLIC_API_URL=https://<api-host>/api`, unset `NEXT_PUBLIC_DEMO_HINT` (hides the dev credentials hint), and deploy separately. See [`admin/README.md`](admin/README.md).
+
+## Checks
+
+```bash
+cd backend  && pnpm typecheck && pnpm smoke && pnpm build   # 31-check API contract test on a throwaway DB
+cd frontend && npx tsc --noEmit && pnpm lint && pnpm build
+cd admin    && pnpm exec tsc --noEmit && pnpm lint && pnpm build
+```

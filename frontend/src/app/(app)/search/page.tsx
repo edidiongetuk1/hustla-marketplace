@@ -1,0 +1,212 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { BadgeCheck, CalendarCheck, LocateFixed, Search, ShieldCheck } from "lucide-react";
+import { Logo } from "@/components/brand";
+import { useAuth } from "@/components/providers/auth-provider";
+import { useToast } from "@/components/providers/toast-provider";
+import { TradeTile } from "@/components/trade-icon";
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/form";
+import { AREAS, findArea, nearestArea } from "@/lib/areas";
+import { cn } from "@/lib/format";
+import { TRADES } from "@/lib/trades";
+
+export default function SearchPage() {
+  const router = useRouter();
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const [tradeId, setTradeId] = useState("");
+  const [area, setArea] = useState("");
+  const [geo, setGeo] = useState<{ lat: number; lng: number; label: string } | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleGps = () => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      toast("Location isn't available on this device. Type your area instead.", "error");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const label = nearestArea(pos.coords.latitude, pos.coords.longitude).name;
+        setGeo({ lat: pos.coords.latitude, lng: pos.coords.longitude, label });
+        setArea(label);
+        setError(null);
+        setLocating(false);
+        toast(`Location found — near ${label}`, "success");
+      },
+      () => {
+        setLocating(false);
+        toast("Couldn't get your location. Type your area instead.", "error");
+      },
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }
+    );
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (!tradeId) {
+      setError("Pick the trade you need first.");
+      return;
+    }
+    const params = new URLSearchParams();
+    params.set("trade", tradeId);
+    const typed = area.trim();
+    if (geo && typed === geo.label) {
+      params.set("lat", String(geo.lat));
+      params.set("lng", String(geo.lng));
+      params.set("area", geo.label);
+    } else {
+      if (!typed) {
+        setError("Enter your area or tap Use GPS.");
+        return;
+      }
+      if (!findArea(typed)) {
+        setError("We couldn't find that area. Pick one from the suggestions or use your location.");
+        return;
+      }
+      params.set("area", typed);
+    }
+    router.push(`/search/results?${params.toString()}`);
+  };
+
+  const firstName = user?.name.split(" ")[0] ?? "there";
+
+  return (
+    <div>
+      <header className="flex items-center justify-between px-4 py-4">
+        <Logo href={null} />
+        {user && (
+          <Link href="/account" aria-label="Your account">
+            <Avatar name={user.name} color="#ffd23f" size="sm" />
+          </Link>
+        )}
+      </header>
+
+      <main className="px-4">
+        <p className="text-sm font-bold text-muted">Hi {firstName}</p>
+        <h1 className="mt-1 font-display text-3xl uppercase leading-[1.02] tracking-tight">
+          Who do you
+          <br />
+          need <span className="relative inline-block">today?<span className="absolute inset-x-[-3px] bottom-0.5 z-[-1] h-[42%] -rotate-1 bg-zest" /></span>
+        </h1>
+
+        <form onSubmit={handleSubmit} className="mt-6 space-y-6" noValidate>
+          <div>
+            <span className="mb-2 block text-sm font-bold">
+              Pick a trade<span className="text-danger"> *</span>
+            </span>
+            <div className="grid grid-cols-2 gap-2.5">
+              {TRADES.map((trade) => {
+                const active = tradeId === trade.id;
+                return (
+                  <button
+                    key={trade.id}
+                    type="button"
+                    onClick={() => {
+                      setTradeId(trade.id);
+                      setError(null);
+                    }}
+                    aria-pressed={active}
+                    className={cn(
+                      "flex items-center gap-2.5 rounded-xl border-2 border-ink p-2.5 text-left text-sm font-bold leading-tight transition-all",
+                      active ? "-translate-y-0.5 bg-zest shadow-nb" : "bg-card shadow-nb-sm hover:bg-paper"
+                    )}
+                  >
+                    <TradeTile icon={trade.icon} color={trade.color} size="sm" />
+                    <span className="min-w-0 flex-1">{trade.name}</span>
+                    <span
+                      className={cn(
+                        "grid h-4 w-4 shrink-0 place-items-center rounded-full border-2 border-ink",
+                        active ? "bg-ink" : "bg-card"
+                      )}
+                    >
+                      {active && <span className="h-1.5 w-1.5 rounded-full bg-zest" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <span className="mb-2 block text-sm font-bold">
+              Where do you need them?<span className="text-danger"> *</span>
+            </span>
+            <div className="flex items-stretch gap-2.5">
+              <Input
+                value={area}
+                onChange={(e) => {
+                  setArea(e.target.value);
+                  setGeo(null);
+                }}
+                placeholder="e.g. Surulere"
+                list="search-area-list"
+                aria-label="Your area"
+                className="flex-1"
+              />
+              <Button
+                variant="secondary"
+                onClick={handleGps}
+                loading={locating}
+                icon={<LocateFixed className="h-4 w-4" strokeWidth={2.6} />}
+                className="shrink-0"
+              >
+                {locating ? "Locating…" : "Use GPS"}
+              </Button>
+            </div>
+            <datalist id="search-area-list">
+              {AREAS.map((a) => (
+                <option key={`${a.city}-${a.name}`} value={a.name}>
+                  {a.city}
+                </option>
+              ))}
+            </datalist>
+            {geo && area.trim() === geo.label && (
+              <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-zest px-2.5 py-1 text-xs font-bold">
+                <LocateFixed className="h-3.5 w-3.5" strokeWidth={2.6} /> Using your current location
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div role="alert" className="rounded-xl border-2 border-ink bg-danger-soft px-3.5 py-3 text-sm font-bold">
+              {error}
+            </div>
+          )}
+
+          <Button type="submit" size="lg" fullWidth icon={<Search className="h-5 w-5" strokeWidth={2.8} />}>
+            Find workers
+          </Button>
+        </form>
+
+        <div className="mt-8 grid grid-cols-3 gap-2.5">
+          {[
+            { icon: BadgeCheck, label: "ID-checked workers only", color: "bg-zest" },
+            { icon: CalendarCheck, label: "Book in minutes", color: "bg-sun" },
+            { icon: ShieldCheck, label: "Pay on completion", color: "bg-[#7dd3fc]" },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <div
+                key={item.label}
+                className="rounded-xl border-2 border-ink bg-card p-3 text-center shadow-nb-sm"
+              >
+                <span className={cn("mx-auto grid h-9 w-9 place-items-center rounded-lg border-2 border-ink", item.color)}>
+                  <Icon className="h-4.5 w-4.5" strokeWidth={2.5} />
+                </span>
+                <p className="mt-2 text-[11px] font-bold leading-tight">{item.label}</p>
+              </div>
+            );
+          })}
+        </div>
+      </main>
+    </div>
+  );
+}

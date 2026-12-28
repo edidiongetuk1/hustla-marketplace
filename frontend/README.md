@@ -1,0 +1,50 @@
+# Hustla — app (frontend)
+
+Next.js + TypeScript PWA for customers and workers. Talks to the Hustla API server (`../backend`) over HTTP.
+
+## Run
+
+```bash
+pnpm install
+pnpm dev        # http://localhost:3000
+```
+
+The checked-in `.env.local` runs the app in **live** mode against `http://localhost:4000/api`, so start the backend first (`cd ../backend && pnpm dev`).
+
+## Configuration (`.env.local`)
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `NEXT_PUBLIC_API_MODE` | `mock` | `live` talks to the API server; `mock` runs fully in-browser on sample data |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:4000/api` | Base URL of the API (live mode) |
+| `NEXT_PUBLIC_DEMO_TOOLS` | – | `1` shows demo helpers (test-account chips on login, "Demo: approve me now") in live mode; match backend `ALLOW_DEMO_APPROVE=true` |
+
+Dev OTP is `123456` for any phone number. Demo accounts: customer `0802 222 0001`, workers `0803 111 0001` (Emeka, plumber) and `0803 111 0003` (Aisha, tailor).
+
+## Scripts
+
+```bash
+pnpm dev        # dev server
+pnpm build      # production build
+pnpm start      # serve the production build
+pnpm lint       # eslint
+npx tsc --noEmit
+```
+
+## Layout
+
+```
+src/
+  app/          routes: landing, login, search, workers/[id], book/[workerId], bookings, pay/[reference],
+                worker (dashboard, onboarding, profile), account, privacy
+  components/   UI kit (neobrutalist), app shell, worker + booking components
+  lib/
+    api/        http client, live.ts (real API), index.ts (picks mock or live)
+    mock/       in-browser demo backend with the same contract
+    types.ts    shared API types
+    areas.ts, trades.ts, format.ts
+public/         PWA icons + service worker (sw.js)
+src/app/manifest.ts  web app manifest
+```
+
+See the root [`../README.md`](../README.md) for the full project overview and [`../backend/README.md`](../backend/README.md) for the API.

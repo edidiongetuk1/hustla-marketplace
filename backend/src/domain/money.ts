@@ -1,0 +1,10 @@
+// Hustla takes a 10% commission on every paid job; the worker keeps the rest.
+export const COMMISSION_RATE = 0.1;
+
+export function commissionFor(price: number): number {
+  return Math.round(price * COMMISSION_RATE);
+}
+
+export function payoutFor(price: number): number {
+  return price - commissionFor(price);
+}

@@ -1,0 +1,160 @@
+"use client";
+
+import { useEffect, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { ClipboardList, LayoutGrid, Search, UserRound } from "lucide-react";
+import { useAuth } from "@/components/providers/auth-provider";
+import { FullScreenLoader } from "@/components/ui/spinner";
+import { cn } from "@/lib/format";
+import type { Role } from "@/lib/types";
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: typeof Search;
+  match: (pathname: string) => boolean;
+}
+
+const CUSTOMER_NAV: NavItem[] = [
+  {
+    href: "/search",
+    label: "Find",
+    icon: Search,
+    match: (p) => p === "/search" || p.startsWith("/search/") || p.startsWith("/workers/"),
+  },
+  {
+    href: "/bookings",
+    label: "Bookings",
+    icon: ClipboardList,
+    match: (p) => p.startsWith("/bookings") || p.startsWith("/book/"),
+  },
+  {
+    href: "/account",
+    label: "Account",
+    icon: UserRound,
+    match: (p) => p.startsWith("/account"),
+  },
+];
+
+const WORKER_NAV: NavItem[] = [
+  {
+    href: "/worker",
+    label: "Dashboard",
+    icon: LayoutGrid,
+    match: (p) => p === "/worker" || p.startsWith("/worker/profile"),
+  },
+  {
+    href: "/bookings",
+    label: "Jobs",
+    icon: ClipboardList,
+    match: (p) => p.startsWith("/bookings"),
+  },
+  {
+    href: "/account",
+    label: "Account",
+    icon: UserRound,
+    match: (p) => p.startsWith("/account"),
+  },
+];
+
+function BottomNav({ role }: { role: Role }) {
+  const pathname = usePathname();
+  const items = role === "WORKER" ? WORKER_NAV : CUSTOMER_NAV;
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-ink bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+      <div className="mx-auto flex max-w-xl items-center justify-around gap-2 px-4 py-2.5">
+        {items.map((item) => {
+          const active = item.match(pathname);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex flex-1 flex-col items-center gap-1 rounded-xl px-2 py-1.5 text-[11px] font-bold transition-colors",
+                active
+                  ? "border-2 border-ink bg-zest text-ink shadow-nb-sm"
+                  : "border-2 border-transparent text-muted hover:bg-ink/5 hover:text-ink"
+              )}
+            >
+              <Icon className="h-5 w-5" strokeWidth={active ? 2.8 : 2.2} />
+              {item.label}
+            </Link>
+          );
+        })}
+      </div>
+      <div className="h-[env(safe-area-inset-bottom)]" />
+    </nav>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const { user, workerProfile, loading } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const needsOnboarding =
+    !!user && user.role === "WORKER" && !!workerProfile && !workerProfile.onboardingComplete;
+  const onOnboarding = pathname.startsWith("/worker/onboarding");
+  const wrongAreaForWorker =
+    !!user &&
+    user.role === "WORKER" &&
+    (pathname.startsWith("/search") || pathname.startsWith("/book/") || pathname.startsWith("/workers/"));
+  const wrongAreaForCustomer =
+    !!user &&
+    user.role === "CUSTOMER" &&
+    (pathname === "/worker" || pathname.startsWith("/worker/"));
+
+  useEffect(() => {
+    if (loading) return;
+    if (!user) {
+      const next = encodeURIComponent(pathname || "/search");
+      router.replace(`/login?next=${next}`);
+      return;
+    }
+    if (needsOnboarding && !onOnboarding) {
+      router.replace("/worker/onboarding");
+      return;
+    }
+    if (user.role === "WORKER" && workerProfile?.onboardingComplete && onOnboarding) {
+      router.replace("/worker");
+      return;
+    }
+    if (wrongAreaForWorker) {
+      router.replace("/worker");
+      return;
+    }
+    if (wrongAreaForCustomer) {
+      router.replace("/search");
+    }
+  }, [
+    loading,
+    user,
+    workerProfile,
+    pathname,
+    onOnboarding,
+    needsOnboarding,
+    wrongAreaForWorker,
+    wrongAreaForCustomer,
+    router,
+  ]);
+
+  if (loading || !user) return <FullScreenLoader />;
+
+  const redirecting =
+    (needsOnboarding && !onOnboarding) ||
+    (user.role === "WORKER" && workerProfile?.onboardingComplete && onOnboarding) ||
+    wrongAreaForWorker ||
+    wrongAreaForCustomer;
+
+  if (redirecting) return <FullScreenLoader label="Taking you there…" />;
+
+  return (
+    <div className="min-h-dvh bg-paper">
+      <div className={cn("mx-auto w-full max-w-xl", onOnboarding ? "pb-8" : "pb-28")}>{children}</div>
+      {!onOnboarding && <BottomNav role={user.role} />}
+    </div>
+  );
+}

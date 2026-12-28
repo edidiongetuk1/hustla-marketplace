@@ -1,0 +1,175 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+export type SmsProviderName = "console" | "termii";
+export type IdVerificationProviderName = "manual" | "auto";
+export type PaymentProviderName = "mock" | "paystack";
+
+export interface Config {
+  nodeEnv: string;
+  isProduction: boolean;
+  backendRoot: string;
+  port: number;
+  databasePath: string;
+  jwtSecret: string;
+  frontendUrl: string;
+  adminUrl: string;
+  publicUrl: string;
+  corsOrigins: string[];
+  uploadDir: string;
+  maxUploadBytes: number;
+  otp: {
+    provider: SmsProviderName;
+    devCode: string;
+    expiresInSeconds: number;
+    resendCooldownSeconds: number;
+    maxAttempts: number;
+    termiiApiKey: string;
+    termiiSenderId: string;
+    termiiBaseUrl: string;
+  };
+  idVerification: {
+    provider: IdVerificationProviderName;
+  };
+  payments: {
+    provider: PaymentProviderName;
+    paystackSecretKey: string;
+    paystackBaseUrl: string;
+  };
+  allowDemoApprove: boolean;
+  admin: {
+    email: string;
+    password: string;
+  };
+}
+
+// src/config.ts and dist/config.js both resolve to the backend/ directory.
+export const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// Load backend/.env when present. Existing process.env values win.
+try {
+  process.loadEnvFile(path.join(BACKEND_ROOT, ".env"));
+} catch {
+  // No .env file — rely on the real environment.
+}
+
+function env(name: string): string | undefined {
+  const value = process.env[name];
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
+function resolveFromRoot(value: string): string {
+  return path.isAbsolute(value) ? value : path.resolve(BACKEND_ROOT, value);
+}
+
+function stripTrailingSlash(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+function intEnv(name: string, fallback: number): number {
+  const raw = env(name);
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${name}: expected a positive number, got "${raw}".`);
+  }
+  return parsed;
+}
+
+export function loadConfig(overrides: Partial<Config> = {}): Config {
+  const nodeEnv = env("NODE_ENV") ?? "development";
+  const isProduction = nodeEnv === "production";
+  const port = overrides.port ?? intEnv("PORT", 4000);
+
+  const jwtSecret = overrides.jwtSecret ?? env("JWT_SECRET");
+  if (isProduction && (!jwtSecret || jwtSecret.length < 32)) {
+    throw new Error("JWT_SECRET must be set to a random string of at least 32 characters in production.");
+  }
+
+  const smsProvider = overrides.otp?.provider ?? (env("SMS_PROVIDER") === "termii" ? "termii" : "console");
+  const termiiApiKey = env("TERMII_API_KEY") ?? "";
+  if (smsProvider === "termii" && !termiiApiKey) {
+    throw new Error("TERMII_API_KEY is required when SMS_PROVIDER=termii.");
+  }
+
+  const devCodeRaw = env("OTP_DEV_CODE");
+  if (isProduction && devCodeRaw) {
+    throw new Error("OTP_DEV_CODE must not be set in production.");
+  }
+  const devCode = overrides.otp?.devCode ?? devCodeRaw ?? (isProduction ? "" : "123456");
+
+  const paymentProvider = overrides.payments?.provider ?? (env("PAYMENT_PROVIDER") === "paystack" ? "paystack" : "mock");
+  const paystackSecretKey = env("PAYSTACK_SECRET_KEY") ?? "";
+  if (paymentProvider === "paystack" && !paystackSecretKey) {
+    throw new Error("PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER=paystack.");
+  }
+
+  const idProvider = overrides.idVerification?.provider ?? (env("ID_VERIFY_PROVIDER") === "auto" ? "auto" : "manual");
+
+  const allowDemoApproveRaw = env("ALLOW_DEMO_APPROVE");
+  const allowDemoApprove =
+    overrides.allowDemoApprove ?? (allowDemoApproveRaw !== undefined ? allowDemoApproveRaw === "true" : !isProduction);
+
+  const frontendUrl = stripTrailingSlash(env("FRONTEND_URL") ?? "http://localhost:3000");
+  const adminUrl = stripTrailingSlash(env("ADMIN_URL") ?? "http://localhost:3001");
+  const publicUrl = stripTrailingSlash(env("PUBLIC_URL") ?? `http://localhost:${port}`);
+  const extraOrigins = (env("CORS_ORIGINS") ?? "")
+    .split(",")
+    .map((origin) => stripTrailingSlash(origin.trim()))
+    .filter(Boolean);
+  const corsOrigins = Array.from(new Set([frontendUrl, adminUrl, ...extraOrigins]));
+
+  // Single back-office account. Dev gets readable defaults; production must set real values.
+  const adminEmail = overrides.admin?.email ?? env("ADMIN_EMAIL") ?? (isProduction ? "" : "admin@hustla.ng");
+  const adminPassword = overrides.admin?.password ?? env("ADMIN_PASSWORD") ?? (isProduction ? "" : "hustla-admin");
+  if (isProduction && (!adminEmail.includes("@") || adminPassword.length < 8)) {
+    throw new Error("ADMIN_EMAIL and ADMIN_PASSWORD (at least 8 characters) must be set in production.");
+  }
+
+  return {
+    nodeEnv,
+    isProduction,
+    backendRoot: BACKEND_ROOT,
+    port,
+    databasePath: overrides.databasePath ?? resolveFromRoot(env("DATABASE_PATH") ?? "./data/hustla.db"),
+    jwtSecret: jwtSecret ?? "dev-only-secret-change-me-before-production",
+    frontendUrl,
+    adminUrl,
+    publicUrl,
+    corsOrigins,
+    uploadDir: overrides.uploadDir ?? resolveFromRoot(env("UPLOAD_DIR") ?? "./data/uploads"),
+    maxUploadBytes: Math.round((overrides.maxUploadBytes ?? intEnv("MAX_UPLOAD_MB", 3) * 1024 * 1024)),
+    otp: {
+      provider: smsProvider,
+      devCode,
+      expiresInSeconds: intEnv("OTP_EXPIRES_SECONDS", 300),
+      resendCooldownSeconds: intEnv("OTP_RESEND_COOLDOWN_SECONDS", 30),
+      maxAttempts: intEnv("OTP_MAX_ATTEMPTS", 5),
+      termiiApiKey,
+      termiiSenderId: env("TERMII_SENDER_ID") ?? "Hustla",
+      termiiBaseUrl: stripTrailingSlash(env("TERMII_BASE_URL") ?? "https://api.ng.termii.com"),
+      ...overrides.otp,
+    },
+    idVerification: {
+      provider: idProvider,
+    },
+    payments: {
+      provider: paymentProvider,
+      paystackSecretKey,
+      paystackBaseUrl: stripTrailingSlash(env("PAYSTACK_BASE_URL") ?? "https://api.paystack.co"),
+      ...overrides.payments,
+    },
+    allowDemoApprove,
+    admin: {
+      email: adminEmail,
+      password: adminPassword,
+    },
+  };
+}
+
+export function ensureUploadDir(config: Config): void {
+  fs.mkdirSync(config.uploadDir, { recursive: true });
+}

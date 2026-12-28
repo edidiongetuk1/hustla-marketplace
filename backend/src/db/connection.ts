@@ -1,0 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { SCHEMA_SQL } from "./schema.js";
+
+// Columns added after local databases already existed. `CREATE TABLE IF NOT EXISTS` does not
+// touch existing tables, so older SQLite files get these via ALTER TABLE on startup.
+const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  { table: "workers", column: "suspended", ddl: "suspended INTEGER NOT NULL DEFAULT 0" },
+  { table: "bookings", column: "status_before_dispute", ddl: "status_before_dispute TEXT" },
+  {
+    table: "bookings",
+    column: "dispute_outcome",
+    ddl: "dispute_outcome TEXT CHECK (dispute_outcome IN ('CUSTOMER', 'WORKER', 'DISMISSED'))",
+  },
+  { table: "bookings", column: "dispute_note", ddl: "dispute_note TEXT" },
+  { table: "bookings", column: "resolved_at", ddl: "resolved_at TIMESTAMPTZ" },
+];
+
+function applyColumnMigrations(db: DatabaseSync): void {
+  for (const { table, column, ddl } of ADDED_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!columns.some((existing) => existing.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl};`);
+    }
+  }
+}
+
+export function openDatabase(databasePath: string): DatabaseSync {
+  if (databasePath !== ":memory:") {
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+  }
+  const db = new DatabaseSync(databasePath);
+  db.exec("PRAGMA foreign_keys = ON;");
+  if (databasePath !== ":memory:") {
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec("PRAGMA synchronous = NORMAL;");
+  }
+  db.exec(SCHEMA_SQL);
+  applyColumnMigrations(db);
+  return db;
+}

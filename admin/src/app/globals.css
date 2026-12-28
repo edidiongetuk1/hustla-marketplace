@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0c0b09;
+  --color-paper: #fff8e7;
+  --color-card: #ffffff;
+  --color-zest: #c8f560;
+  --color-zest-dark: #a6e22e;
+  --color-sun: #ffd23f;
+  --color-flame: #ff7a3d;
+  --color-volt: #4b6bfb;
+  --color-blush: #ff8fd8;
+  --color-danger: #ff5252;
+  --color-danger-soft: #ffe1e1;
+  --color-muted: #6e6656;
+  --color-line: #e5dcc6;
+
+  --font-display: var(--font-archivo), "Arial Black", sans-serif;
+  --font-sans: var(--font-grotesk), ui-sans-serif, system-ui, sans-serif;
+
+  --shadow-nb-xs: 1px 1px 0 0 #0c0b09;
+  --shadow-nb-sm: 2px 2px 0 0 #0c0b09;
+  --shadow-nb: 4px 4px 0 0 #0c0b09;
+  --shadow-nb-lg: 6px 6px 0 0 #0c0b09;
+  --shadow-nb-xl: 8px 8px 0 0 #0c0b09;
+
+  --animate-pop: pop 0.22s ease-out;
+  --animate-rise: rise 0.4s ease-out both;
+  --animate-pulse-soft: pulse-soft 1.8s ease-in-out infinite;
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: var(--color-zest);
+  color: var(--color-ink);
+}
+
+/* Dotted paper backdrop used on the sign-in screen */
+.bg-dots {
+  background-image: radial-gradient(rgba(12, 11, 9, 0.16) 1.2px, transparent 1.2px);
+  background-size: 18px 18px;
+}
+
+.bg-grid {
+  background-image:
+    linear-gradient(rgba(12, 11, 9, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(12, 11, 9, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Native select arrow consistency */
+select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%230c0b09' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  padding-right: 40px;
+}
+
+/* Sticky table headers inside scroll containers */
+.nb-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-paper);
+  border-bottom: 2px solid var(--color-ink);
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  padding: 10px 14px;
+  white-space: nowrap;
+}
+.nb-table td {
+  border-bottom: 1px solid var(--color-line);
+  padding: 12px 14px;
+  vertical-align: middle;
+  font-size: 14px;
+}
+.nb-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.nb-table tbody tr:hover td {
+  background: rgba(200, 245, 96, 0.12);
+}

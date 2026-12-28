@@ -1,0 +1,32 @@
+import { createApp } from "./app.js";
+import { loadConfig } from "./config.js";
+
+const config = loadConfig();
+const { app, ctx } = createApp(config);
+
+const server = app.listen(config.port, () => {
+  console.log(`Hustla API listening on http://localhost:${config.port}`);
+  console.log(`  env=${config.nodeEnv}  db=${config.databasePath}`);
+  console.log(
+    `  sms=${ctx.sms.name}  idVerification=${ctx.idVerification.name}  payments=${ctx.payments.name}  demoApprove=${config.allowDemoApprove}`
+  );
+  if (config.otp.devCode) {
+    console.log(`  OTP dev code: ${config.otp.devCode} (any phone number accepts it)`);
+  }
+});
+
+function shutdown(signal: string): void {
+  console.log(`\n${signal} received — shutting down.`);
+  server.close(() => {
+    try {
+      ctx.db.close();
+    } catch {
+      // already closed
+    }
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
