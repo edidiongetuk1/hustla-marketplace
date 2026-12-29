@@ -36,7 +36,13 @@ CREATE TABLE IF NOT EXISTS workers (
   verification_note TEXT,
   onboarding_complete INTEGER NOT NULL DEFAULT 0,
   jobs_completed_base INTEGER NOT NULL DEFAULT 0,
-  suspended INTEGER NOT NULL DEFAULT 0
+  suspended INTEGER NOT NULL DEFAULT 0,
+  -- Payout bank account + Paystack subaccount for automatic split payments (NULL until set up).
+  bank_code TEXT,
+  bank_name TEXT,
+  account_number TEXT,
+  account_name TEXT,
+  subaccount_code TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_workers_search ON workers (trade_id, verification_status, onboarding_complete);
 

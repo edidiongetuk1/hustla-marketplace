@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Check, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useToast } from "@/components/providers/toast-provider";
+import { PayoutCard } from "@/components/worker/payout-card";
 import {
   AreaPicker,
   PortfolioEditor,
@@ -253,6 +254,8 @@ function ProfileEditForm({ profile, userName }: { profile: WorkerMe; userName: s
         >
           {saving ? "Saving…" : "Save changes"}
         </Button>
+
+        <PayoutCard profile={profile} />
       </div>
     </div>
   );

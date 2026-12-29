@@ -62,6 +62,19 @@ export interface WorkerProfile extends WorkerSummary {
   memberSince: string;
 }
 
+export interface PayoutAccount {
+  bankCode: string;
+  bankName: string;
+  accountName: string;
+  accountNumberMasked: string;
+  ready: boolean;
+}
+
+export interface BankOption {
+  code: string;
+  name: string;
+}
+
 export interface WorkerMe {
   tradeId: string | null;
   bio: string;
@@ -76,6 +89,7 @@ export interface WorkerMe {
   verificationStatus: VerificationStatus;
   verificationNote: string | null;
   onboardingComplete: boolean;
+  payout: PayoutAccount | null;
   stats: {
     thisMonthJobs: number;
     thisMonthEarnings: number;
@@ -333,6 +347,12 @@ export interface WorkerRow {
   onboarding_complete: number;
   jobs_completed_base: number;
   suspended: number;
+  // Payout bank account + Paystack subaccount for automatic split payments (NULL until set up).
+  bank_code: string | null;
+  bank_name: string | null;
+  account_number: string | null;
+  account_name: string | null;
+  subaccount_code: string | null;
 }
 
 export interface BookingRow {

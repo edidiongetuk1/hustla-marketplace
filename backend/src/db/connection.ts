@@ -20,6 +20,11 @@ const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   },
   { table: "bookings", column: "dispute_note", ddl: "dispute_note TEXT" },
   { table: "bookings", column: "resolved_at", ddl: "resolved_at TIMESTAMPTZ" },
+  { table: "workers", column: "bank_code", ddl: "bank_code TEXT" },
+  { table: "workers", column: "bank_name", ddl: "bank_name TEXT" },
+  { table: "workers", column: "account_number", ddl: "account_number TEXT" },
+  { table: "workers", column: "account_name", ddl: "account_name TEXT" },
+  { table: "workers", column: "subaccount_code", ddl: "subaccount_code TEXT" },
 ];
 
 // Login identity moved from phone to email (v0.6.0). Older SQLite files get the demo

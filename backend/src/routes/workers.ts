@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppContext } from "../context.js";
 import { findArea, nearestArea, type AreaEntry } from "../domain/areas.js";
+import { COMMISSION_PERCENT } from "../domain/money.js";
 import { getTrade, pickTileColor } from "../domain/trades.js";
 import type { IdType, PortfolioItem, SearchCenter, SearchSort, WorkerRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
@@ -95,9 +96,56 @@ export function workersRouter(ctx: AppContext): Router {
 
   // --- Worker account. Registered before "/:id" so the literal "/me" paths win. ---
 
+  // Banks workers can be paid into; the list comes from the payment provider so codes are
+  // always valid for account resolution and subaccount settlement.
+  router.get("/banks", requireAuth(config, db), async (_req, res) => {
+    res.json({ banks: await ctx.payments.listBanks() });
+  });
+
   router.get("/me", requireAuth(config, db), async (req, res) => {
     const worker = await requireWorker(db, authed(req));
     res.json(await toWorkerMe(db, worker));
+  });
+
+  // Payout bank account. The account number is verified against the provider (account name
+  // lookup) before we store it, and a Paystack subaccount is created or updated so every
+  // payment for this worker splits automatically (worker payout + 10% Hustla commission).
+  router.post("/me/payout", requireAuth(config, db), async (req, res) => {
+    const worker = await requireWorker(db, authed(req));
+    const body = bodyOf(req);
+    const bankCode = str(body.bankCode).trim();
+    if (!bankCode) fail("Choose your bank.");
+    const accountNumber = str(body.accountNumber).replace(/[\s-]+/g, "");
+    if (!/^\d{10}$/.test(accountNumber)) fail("Enter your 10-digit bank account number.");
+
+    const banks = await ctx.payments.listBanks();
+    const bank = banks.find((b) => b.code === bankCode);
+    if (!bank) fail("Choose a bank from the list.");
+
+    const resolved = await ctx.payments.resolveAccount(accountNumber, bankCode);
+    const input = {
+      businessName: worker.name,
+      bankCode,
+      accountNumber,
+      percentageCharge: COMMISSION_PERCENT,
+    };
+    let result = worker.subaccount_code
+      ? await ctx.payments.updateSubaccount(worker.subaccount_code, input)
+      : null;
+    if (!result) {
+      // First time, or the provider no longer knows the old subaccount (e.g. keys changed).
+      result = await ctx.payments.createSubaccount(input);
+    }
+    const accountName = result.accountName.trim() || resolved.accountName;
+
+    await db.run(
+      `UPDATE workers
+       SET bank_code = ?, bank_name = ?, account_number = ?, account_name = ?, subaccount_code = ?
+       WHERE id = ?`,
+      [bank.code, bank.name, accountNumber, accountName, result.subaccountCode, worker.id]
+    );
+
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
   });
 
   router.put("/me", requireAuth(config, db), async (req, res) => {

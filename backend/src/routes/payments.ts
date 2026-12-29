@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { AppContext } from "../context.js";
 import { commissionFor, payoutFor } from "../domain/money.js";
-import type { BookingRow, PaymentRow } from "../domain/types.js";
+import type { BookingRow, PaymentRow, WorkerRow } from "../domain/types.js";
 import { nextSeq } from "../lib/db.js";
 import { fail } from "../lib/errors.js";
 import { bodyOf, str } from "../lib/request.js";
@@ -128,12 +128,19 @@ export function paymentsRouter(ctx: AppContext): Router {
       });
     }
 
+    // Split payments: when the worker has a Paystack subaccount the charge is split at source
+    // (worker payout to their bank, our recorded commission stays in the Hustla account).
+    // Workers without one are paid out manually later.
+    const worker = await db.get<WorkerRow>("SELECT * FROM workers WHERE id = ?", [booking.worker_id]);
+    const subaccountCode = worker?.subaccount_code ?? null;
     const init = await ctx.payments.initiate({
       reference: payment.reference,
       amountNaira: payment.amount,
       bookingId: booking.id,
       customerEmail: user.email,
       customerName: user.name,
+      subaccountCode,
+      platformFeeKobo: subaccountCode ? payment.commission * 100 : null,
     });
     res.json(init);
   });

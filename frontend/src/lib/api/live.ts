@@ -3,6 +3,7 @@ import { http } from "./http";
 import type {
   AcceptBookingPayload,
   AuthSession,
+  BankOption,
   Booking,
   CreateBookingPayload,
   CreatePaymentResult,
@@ -11,6 +12,7 @@ import type {
   OnboardingPayload,
   OtpRequestResult,
   OtpVerifyResult,
+  PayoutPayload,
   RatePayload,
   SearchQuery,
   SearchResult,
@@ -101,6 +103,13 @@ export const liveApi: HustlaApi = {
     },
     demoApprove() {
       return http<WorkerMe>("/workers/me/demo-approve", { method: "POST" });
+    },
+    async banks() {
+      const res = await http<{ banks: BankOption[] }>("/workers/banks");
+      return res.banks;
+    },
+    savePayout(payload: PayoutPayload) {
+      return http<WorkerMe>("/workers/me/payout", { method: "POST", body: payload });
     },
   },
   bookings: {

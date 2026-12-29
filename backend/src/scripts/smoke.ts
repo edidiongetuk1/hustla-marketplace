@@ -472,6 +472,74 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(paymentRow.payout, 9000);
   ok("payment initiate -> verify -> PAID with recorded commission/payout");
 
+  // Payout account for split payments (mock provider).
+  expectError(await api("GET", "/api/workers/banks"), 401, "UNAUTHORIZED");
+  const banks = await api("GET", "/api/workers/banks", { token: emekaToken });
+  assert.equal(banks.status, 200, JSON.stringify(banks.body));
+  assert.ok(Array.isArray(banks.body.banks) && banks.body.banks.length >= 15);
+  assert.ok(banks.body.banks.some((b: any) => b.code === "057" && b.name === "Zenith Bank"));
+  expectError(
+    await api("POST", "/api/workers/me/payout", {
+      token: adaToken,
+      body: { bankCode: "057", accountNumber: "0123456789" },
+    }),
+    403,
+    "FORBIDDEN"
+  );
+  expectError(await api("POST", "/api/workers/me/payout", { token: emekaToken, body: {} }), 400, "VALIDATION");
+  expectError(
+    await api("POST", "/api/workers/me/payout", { token: emekaToken, body: { bankCode: "057", accountNumber: "12345" } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/workers/me/payout", {
+      token: emekaToken,
+      body: { bankCode: "999", accountNumber: "0123456789" },
+    }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/workers/me/payout", {
+      token: emekaToken,
+      body: { bankCode: "057", accountNumber: "0000000000" },
+    }),
+    422,
+    "PAYOUT_ACCOUNT_INVALID"
+  );
+  const meBeforePayout = await api("GET", "/api/workers/me", { token: emekaToken });
+  assert.equal(meBeforePayout.body.payout, null, "no payout account until the worker sets one up");
+
+  const payoutSaved = await api("POST", "/api/workers/me/payout", {
+    token: emekaToken,
+    body: { bankCode: "057", accountNumber: "0123 456 789" },
+  });
+  assert.equal(payoutSaved.status, 200, JSON.stringify(payoutSaved.body));
+  const payout1 = payoutSaved.body.payout;
+  assert.equal(payout1.bankCode, "057");
+  assert.equal(payout1.bankName, "Zenith Bank");
+  assert.equal(payout1.accountName, "VERIFIED ACCOUNT HOLDER");
+  assert.equal(payout1.accountNumberMasked, "••••••6789");
+  assert.equal(payout1.ready, true);
+  assert.equal("accountNumber" in payout1, false, "the full account number is never returned");
+  const workerPayoutRow = (await ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+  assert.equal(workerPayoutRow.account_number, "0123456789");
+  assert.match(String(workerPayoutRow.subaccount_code), /^ACCT_mock_[0-9A-F]{10}$/);
+
+  const payoutUpdated = await api("POST", "/api/workers/me/payout", {
+    token: emekaToken,
+    body: { bankCode: "011", accountNumber: "9876543210" },
+  });
+  assert.equal(payoutUpdated.status, 200, JSON.stringify(payoutUpdated.body));
+  assert.equal(payoutUpdated.body.payout.bankName, "First Bank");
+  assert.equal(payoutUpdated.body.payout.accountNumberMasked, "••••••3210");
+  const workerPayoutRow2 = (await ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+  assert.equal(workerPayoutRow2.subaccount_code, workerPayoutRow.subaccount_code, "an update keeps the same subaccount");
+  const publicAfterPayout = await api("GET", "/api/workers/w1");
+  assert.ok(!("payout" in publicAfterPayout.body) && !("accountNumber" in publicAfterPayout.body), "payout details stay private");
+  ok("worker payout account: banks list, validation, name resolved, masked number, subaccount created + updated");
+
   // Two-sided ratings.
   expectError(
     await api("POST", `/api/bookings/${booking.id}/rate`, { token: adaToken, body: { rating: 6, comment: "" } }),
@@ -1196,28 +1264,40 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     verifyAmountOverride: null as number | null,
     initialized: new Map<string, number>(),
     initEmails: new Map<string, string>(),
+    initPayloads: [] as Array<Record<string, any>>,
+    bankCalls: 0,
+    subaccountCreates: [] as Array<Record<string, any>>,
+    subaccountUpdates: [] as Array<{ code: string; payload: Record<string, any> }>,
+    nextSubaccount: 0,
+    putNotFound: false,
   };
   const fakePaystack = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      const send = (payload: unknown): void => {
-        res.writeHead(200, { "Content-Type": "application/json" });
+      const send = (payload: unknown, status = 200): void => {
+        res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify(payload));
       };
+      const readBody = (): Record<string, any> => JSON.parse(Buffer.concat(chunks).toString("utf8"));
       if (req.headers.authorization !== `Bearer ${PAYSTACK_SECRET}`) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ status: false, message: "Invalid key" }));
+        send({ status: false, message: "Invalid key" }, 401);
         return;
       }
       if (req.method === "POST" && url.pathname === "/transaction/initialize") {
-        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+        const payload = readBody() as {
           reference: string;
           amount: number;
           email: string;
+          subaccount?: string;
         };
         paystackState.initCount += 1;
+        paystackState.initPayloads.push(payload);
+        if (payload.subaccount === "ACCT_bad") {
+          send({ status: false, message: "Subaccount does not exist" }, 400);
+          return;
+        }
         paystackState.initialized.set(payload.reference, payload.amount);
         paystackState.initEmails.set(payload.reference, payload.email);
         send({
@@ -1241,8 +1321,79 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
         });
         return;
       }
-      res.writeHead(404, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ status: false, message: "Not found" }));
+      if (req.method === "GET" && url.pathname === "/bank") {
+        paystackState.bankCalls += 1;
+        send({
+          status: true,
+          message: "Banks fetched",
+          data: [
+            { name: "Zenith Bank", code: "057", active: true },
+            { name: "Access Bank", code: "044", active: true },
+            { name: "Access Bank", code: "044", active: true },
+            { name: "First Bank", code: "011", active: true },
+            { name: "Defunct Bank", code: "900", active: false },
+            { name: "Deleted MFB", code: "901", is_deleted: true },
+          ],
+          meta: { total: 6, pageCount: 1, page: 1 },
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/bank/resolve") {
+        const accountNumber = url.searchParams.get("account_number") ?? "";
+        const bankCode = url.searchParams.get("bank_code") ?? "";
+        if (accountNumber === "0000000000" || bankCode === "000") {
+          send({ status: false, message: "Could not resolve account name. Check parameters or try again." }, 422);
+          return;
+        }
+        send({
+          status: true,
+          message: "Account number resolved",
+          data: { account_number: accountNumber, account_name: "EMEKA OKAFOR" },
+        });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/subaccount") {
+        const payload = readBody();
+        paystackState.subaccountCreates.push(payload);
+        paystackState.nextSubaccount += 1;
+        send({
+          status: true,
+          message: "Subaccount created",
+          data: {
+            subaccount_code: `ACCT_ps_created_${paystackState.nextSubaccount}`,
+            account_name: "EMEKA OKAFOR",
+            business_name: payload.business_name,
+            settlement_bank: payload.settlement_bank,
+            account_number: payload.account_number,
+            percentage_charge: payload.percentage_charge,
+          },
+        });
+        return;
+      }
+      const subMatch = /^\/subaccount\/(.+)$/.exec(url.pathname);
+      if (req.method === "PUT" && subMatch) {
+        const code = decodeURIComponent(subMatch[1]);
+        const payload = readBody();
+        if (paystackState.putNotFound || code === "ACCT_missing") {
+          send({ status: false, message: "Subaccount not found" }, 404);
+          return;
+        }
+        paystackState.subaccountUpdates.push({ code, payload });
+        send({
+          status: true,
+          message: "Subaccount updated",
+          data: {
+            subaccount_code: code,
+            account_name: "EMEKA OKAFOR",
+            business_name: payload.business_name,
+            settlement_bank: payload.settlement_bank,
+            account_number: payload.account_number,
+            percentage_charge: payload.percentage_charge,
+          },
+        });
+        return;
+      }
+      send({ status: false, message: "Not found" }, 404);
     });
   });
 
@@ -1432,6 +1583,146 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     );
     paystackState.verifyAmountOverride = null;
     ok("Paystack checkout: initiate -> callback verify -> PAID; wrong amount rejected");
+
+    // --- Payouts: banks, account resolution, subaccount create/update + split payments ---
+    // Shared PostgreSQL runs keep the mock-mode payout saved earlier, so start from a clean slate.
+    await paystackApp.ctx.db.run(
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL
+       WHERE id = ?`,
+      ["w1"]
+    );
+    // On shared PostgreSQL the worker was renamed earlier in this run; the subaccount uses the current name.
+    const psWorkerName = ((await paystackApp.ctx.db.get<any>("SELECT name FROM workers WHERE id = ?", ["w1"]))!).name as string;
+    const psBanks = await api("GET", "/api/workers/banks", { base: psBase, token: psWorker });
+    assert.equal(psBanks.status, 200, JSON.stringify(psBanks.body));
+    assert.deepEqual(
+      psBanks.body.banks,
+      [
+        { code: "044", name: "Access Bank" },
+        { code: "011", name: "First Bank" },
+        { code: "057", name: "Zenith Bank" },
+      ],
+      "inactive/deleted banks dropped, duplicates removed, sorted by name"
+    );
+    assert.equal(paystackState.bankCalls, 1);
+    assert.equal((await api("GET", "/api/workers/banks", { base: psBase, token: psWorker })).status, 200);
+    assert.equal(paystackState.bankCalls, 1, "bank list is cached");
+    expectError(
+      await api("POST", "/api/workers/me/payout", {
+        base: psBase,
+        token: psWorker,
+        body: { bankCode: "057", accountNumber: "0000000000" },
+      }),
+      422,
+      "PAYOUT_ACCOUNT_INVALID"
+    );
+    const psRowBefore = (await paystackApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(psRowBefore.subaccount_code, null, "a rejected account must not be stored");
+
+    const psPayout = await api("POST", "/api/workers/me/payout", {
+      base: psBase,
+      token: psWorker,
+      body: { bankCode: "057", accountNumber: "0123456789" },
+    });
+    assert.equal(psPayout.status, 200, JSON.stringify(psPayout.body));
+    assert.deepEqual(psPayout.body.payout, {
+      bankCode: "057",
+      bankName: "Zenith Bank",
+      accountName: "EMEKA OKAFOR",
+      accountNumberMasked: "••••••6789",
+      ready: true,
+    });
+    assert.equal(paystackState.subaccountCreates.length, 1);
+    assert.deepEqual(paystackState.subaccountCreates[0], {
+      business_name: psWorkerName,
+      settlement_bank: "057",
+      account_number: "0123456789",
+      percentage_charge: 10,
+    });
+    const psRowAfter = (await paystackApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(psRowAfter.subaccount_code, "ACCT_ps_created_1");
+    assert.equal(psRowAfter.account_name, "EMEKA OKAFOR");
+    ok("Paystack payout setup: banks list cached + filtered, bad account 422, subaccount created with 10% commission");
+
+    // Split payment: the charge for booking4 goes out split to the worker's subaccount.
+    const booking4 = await makeCompletedBooking("Replace the kitchen tap washer and tighten the mixer.", 15000);
+    const init5 = await api("POST", "/api/payments/initiate", {
+      base: psBase,
+      token: psCustomer,
+      body: { bookingId: booking4 },
+    });
+    assert.equal(init5.status, 200, JSON.stringify(init5.body));
+    const splitPayload = paystackState.initPayloads[paystackState.initPayloads.length - 1];
+    assert.equal(splitPayload.reference, init5.body.reference);
+    assert.equal(splitPayload.amount, 15000 * 100);
+    assert.equal(splitPayload.subaccount, "ACCT_ps_created_1");
+    assert.equal(splitPayload.transaction_charge, 150000, "Hustla keeps exactly the recorded 10% commission (kobo)");
+    assert.equal(splitPayload.bearer, "account");
+    const splitSuccess = JSON.stringify({
+      event: "charge.success",
+      data: { status: "success", reference: init5.body.reference, amount: 15000 * 100, currency: "NGN" },
+    });
+    assert.equal((await postWebhook(splitSuccess, sign(splitSuccess))).status, 200);
+    const splitBooking = await api("GET", `/api/bookings/${booking4}`, { base: psBase, token: psCustomer });
+    assert.equal(splitBooking.body.status, "PAID");
+    const splitPaymentRow = (await paystackApp.ctx.db.get<any>("SELECT * FROM payments WHERE reference = ?", [
+      init5.body.reference,
+    ]))!;
+    assert.equal(splitPaymentRow.commission, 1500);
+    assert.equal(splitPaymentRow.payout, 13500);
+
+    // Updating payout details PUTs the existing subaccount instead of creating a second one.
+    const psUpdated = await api("POST", "/api/workers/me/payout", {
+      base: psBase,
+      token: psWorker,
+      body: { bankCode: "011", accountNumber: "9876543210" },
+    });
+    assert.equal(psUpdated.status, 200, JSON.stringify(psUpdated.body));
+    assert.equal(psUpdated.body.payout.bankName, "First Bank");
+    assert.equal(psUpdated.body.payout.accountNumberMasked, "••••••3210");
+    assert.equal(paystackState.subaccountUpdates.length, 1);
+    assert.equal(paystackState.subaccountUpdates[0].code, "ACCT_ps_created_1");
+    assert.deepEqual(paystackState.subaccountUpdates[0].payload, {
+      business_name: psWorkerName,
+      settlement_bank: "011",
+      account_number: "9876543210",
+      percentage_charge: 10,
+    });
+    assert.equal(paystackState.subaccountCreates.length, 1, "an update must not create a second subaccount");
+    ok("Paystack split payment: init carries subaccount + transaction_charge + bearer; payout update PUTs the subaccount");
+
+    // Subaccount the provider forgot (404 on update) is recreated. A stale subaccount on a
+    // fresh init (e.g. after switching Paystack keys) falls back to an unsplit payment so the
+    // customer is never blocked.
+    paystackState.putNotFound = true;
+    const psRecreated = await api("POST", "/api/workers/me/payout", {
+      base: psBase,
+      token: psWorker,
+      body: { bankCode: "044", accountNumber: "0123456789" },
+    });
+    paystackState.putNotFound = false;
+    assert.equal(psRecreated.status, 200, JSON.stringify(psRecreated.body));
+    assert.equal(paystackState.subaccountCreates.length, 2, "missing subaccount is recreated");
+    const psRowRecreated = (await paystackApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(psRowRecreated.subaccount_code, "ACCT_ps_created_2");
+    assert.equal(psRowRecreated.bank_name, "Access Bank");
+
+    await paystackApp.ctx.db.run("UPDATE workers SET subaccount_code = 'ACCT_bad' WHERE id = ?", ["w1"]);
+    const booking5 = await makeCompletedBooking("Unblock the outside drain and test the flow.", 8000);
+    const initsBefore = paystackState.initPayloads.length;
+    const init6 = await api("POST", "/api/payments/initiate", {
+      base: psBase,
+      token: psCustomer,
+      body: { bookingId: booking5 },
+    });
+    assert.equal(init6.status, 200, JSON.stringify(init6.body));
+    const fallbackAttempts = paystackState.initPayloads.slice(initsBefore);
+    assert.equal(fallbackAttempts.length, 2, "stale subaccount is rejected once, then retried unsplit");
+    assert.equal(fallbackAttempts[0].subaccount, "ACCT_bad");
+    assert.ok(!("subaccount" in fallbackAttempts[1]), "fallback payment is unsplit");
+    assert.ok(!("transaction_charge" in fallbackAttempts[1]) && !("bearer" in fallbackAttempts[1]));
+    assert.equal(fallbackAttempts[1].amount, 8000 * 100);
+    ok("Paystack subaccount recovery: missing subaccount recreated; stale subaccount falls back to unsplit payment");
   } finally {
     paystackServer.close();
     try {

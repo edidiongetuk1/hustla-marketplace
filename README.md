@@ -53,7 +53,8 @@ The frontend can also run with no backend at all: set `NEXT_PUBLIC_API_MODE=mock
 - ID verification (result stored, never the raw ID number) with a Verified badge; only Verified workers appear in search
 - Nigeria-wide nearby search by trade and area or GPS — every state plus the FCT, with state capitals and major cities (typing a state name resolves to its main city); your last location is remembered. Sorted by nearest / top rated / available now, with map
 - Booking lifecycle: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → RATED`, plus `DECLINED`, `CANCELLED`, `DISPUTED`
-- Pay on completion via Paystack with automatic 10% commission / 90% worker payout
+- Pay on completion via Paystack with automatic 10% commission / 90% worker payout — split at charge time to the worker's bank account through a Paystack subaccount
+- Worker payout account on the worker profile: pick a bank, enter a 10-digit account number, account name verified with the bank and saved masked (auto payout on); workers without one are settled manually
 - Two-sided ratings only after a paid booking
 - Reports/disputes on bookings
 
@@ -75,12 +76,13 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
 - A worker sees the customer's exact address and phone only after accepting the booking.
 - No background or live location tracking — only the worker's chosen service area.
 - Card details go straight to Paystack's hosted checkout; the API never sees them.
+- Bank details are private to the worker who saved them: the API returns only the bank, resolved account name and a masked account number to that worker, and never includes them in public worker profiles or search results. Subaccounts live in Paystack; the API stores only their code.
 
 ## Going to production
 
 - **Backend**: set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, `EMAIL_PROVIDER=brevo` + `BREVO_API_KEY` + `EMAIL_FROM` (a verified sender in Brevo), `PAYMENT_PROVIDER=paystack` + `PAYSTACK_SECRET_KEY`, `ID_VERIFY_PROVIDER=manual` (admin review), `ALLOW_DEMO_APPROVE=false`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters — the server refuses to start without them). Point `ADMIN_URL` at the deployed admin origin.
   - **Login emails (Brevo free tier)**: create a Brevo account, verify your sender email under *Senders, Domains & Dedicated IPs*, create an API key under *SMTP & API → API keys*, then set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and optionally `EMAIL_FROM_NAME`. The free plan sends 300 emails/day.
-  - **Paystack**: in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` so charges are confirmed server-side even if the customer closes the browser (the app's `/payments/callback` page also verifies on return).
+  - **Paystack**: in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` so charges are confirmed server-side even if the customer closes the browser (the app's `/payments/callback` page also verifies on return). Automatic worker payouts use Paystack split payments: saving a payout account creates (or updates) a subaccount with a 10% platform charge, and each charge is initialised with that subaccount, `bearer: "account"` and a fixed `transaction_charge` equal to the Hustla commission, so 90% settles to the worker's bank and 10% stays in the main account. Subaccounts belong to the Paystack key (and business) that created them — after switching keys, payments charged to a worker with a stale subaccount automatically retry unsplit (the payment still succeeds and that payout waits for manual settlement) until the worker re-saves their payout account. Only use live keys with a Paystack business account that has subaccounts/splits enabled.
   - **Database (Supabase free tier)**: set `DATABASE_URL` to the Supabase connection string (URI) and run `pnpm db:setup` once — it applies the idempotent PostgreSQL schema in `backend/db/schema.sql` (the API also applies it on startup). Without `DATABASE_URL` the API falls back to a local SQLite file.
   - **Uploads (Supabase Storage free tier)**: set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`; `pnpm db:setup` creates the `hustla-public` and `hustla-private` buckets if missing.
   - **Hosting the API on Vercel**: import the repo as a project with **Root Directory `backend`** — [`backend/api/index.js`](backend/api/index.js) boots the same Express app as one Node function and [`backend/vercel.json`](backend/vercel.json) builds it (`pnpm build`), bundles `db/schema.sql` for the boot-time schema apply, and rewrites every request to the function. The project must run as framework preset **Other** — `vercel.json` pins `"framework": null`, and if the dashboard auto-detected "Express" (it matches the `express` dependency), switch Framework Preset to Other and redeploy, otherwise Vercel tries to compile the TypeScript server itself. Two serverless constraints: the filesystem is read-only, so `STORAGE_PROVIDER=supabase` is required, and request bodies are capped at 4.5 MB, so keep `MAX_UPLOAD_MB` at 3 or lower. Use Supabase's **pooler** URI for `DATABASE_URL` and put the function in a region near the Supabase project.
@@ -91,7 +93,7 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
 ## Checks
 
 ```bash
-cd backend  && pnpm typecheck && pnpm smoke && pnpm smoke:pg && pnpm build   # 35-check API contract test on SQLite and PostgreSQL
+cd backend  && pnpm typecheck && pnpm smoke && pnpm smoke:pg && pnpm build   # 39-check API contract test on SQLite and PostgreSQL
 cd frontend && npx tsc --noEmit && pnpm lint && pnpm build
 cd admin    && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 ```

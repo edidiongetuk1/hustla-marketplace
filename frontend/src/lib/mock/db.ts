@@ -2,6 +2,7 @@ import { findArea, haversineKm, nearestArea, type AreaEntry } from "@/lib/areas"
 import { AVATAR_COLORS, TILE_COLORS, getTrade } from "@/lib/trades";
 import type {
   BookingStatus,
+  PayoutAccount,
   PortfolioItem,
   Review,
   User,
@@ -28,6 +29,7 @@ export interface MockWorker {
   verificationNote: string | null;
   onboardingComplete: boolean;
   jobsCompletedBase: number;
+  payout?: PayoutAccount | null;
 }
 
 export interface MockBooking {
@@ -560,6 +562,7 @@ export function createSeedDb(): MockDB {
       verificationNote: null,
       onboardingComplete: true,
       jobsCompletedBase: seed.jobsCompletedBase,
+      payout: null,
     });
 
     seed.reviewRatings.forEach((rating, i) => {

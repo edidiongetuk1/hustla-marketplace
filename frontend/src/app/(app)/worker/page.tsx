@@ -8,6 +8,7 @@ import {
   CalendarDays,
   ChevronRight,
   Clock,
+  Landmark,
   MapPin,
   ShieldAlert,
   Star,
@@ -376,6 +377,24 @@ export default function WorkerDashboardPage() {
                 </div>
               </div>
             </Card>
+          )}
+
+          {/* PAYOUT ACCOUNT NUDGE */}
+          {workerProfile.onboardingComplete && !workerProfile.payout && (
+            <Link href="/worker/profile#payout" className="block">
+              <Card className="flex items-center gap-3 bg-sun p-4 transition-transform hover:-translate-y-0.5 active:translate-y-0">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border-2 border-ink bg-card shadow-nb-xs">
+                  <Landmark className="h-5 w-5" strokeWidth={2.5} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold leading-tight">Add your payout account</div>
+                  <div className="mt-0.5 text-xs leading-relaxed text-ink/75">
+                    Get paid automatically when customers pay. Without it, your earnings wait for manual payout.
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0" strokeWidth={2.8} />
+              </Card>
+            </Link>
           )}
 
           {/* STATS */}

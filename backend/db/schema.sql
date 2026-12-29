@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS workers (
   jobs_completed_base INTEGER NOT NULL DEFAULT 0,
   suspended BOOLEAN NOT NULL DEFAULT false
 );
+-- Payout bank account + Paystack subaccount for automatic split payments (v0.8.0).
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS bank_code TEXT;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS bank_name TEXT;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS account_number TEXT;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS account_name TEXT;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS subaccount_code TEXT;
 CREATE INDEX IF NOT EXISTS idx_workers_search ON workers (trade_id, verification_status, onboarding_complete);
 
 -- Verification RESULT only. The raw ID number is never stored anywhere.

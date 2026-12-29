@@ -6,6 +6,7 @@ import { getTrade } from "@/lib/trades";
 import type {
   AcceptBookingPayload,
   AuthSession,
+  BankOption,
   Booking,
   BookingStatus,
   CreateBookingPayload,
@@ -16,6 +17,8 @@ import type {
   OnboardingPayload,
   OtpRequestResult,
   OtpVerifyResult,
+  PayoutAccount,
+  PayoutPayload,
   PortfolioItem,
   RatePayload,
   Review,
@@ -48,6 +51,29 @@ import {
 const OTP_CODE = "123456";
 const COMMISSION_RATE = 0.1;
 const ID_TYPES: IdType[] = ["NIN", "DRIVERS_LICENSE", "PASSPORT", "VOTERS_CARD"];
+
+// Simulated settlement banks for mock mode (mirrors the backend mock provider list).
+const NIGERIAN_BANKS: BankOption[] = [
+  { code: "044", name: "Access Bank" },
+  { code: "050", name: "Ecobank" },
+  { code: "214", name: "FCMB" },
+  { code: "070", name: "Fidelity Bank" },
+  { code: "011", name: "First Bank" },
+  { code: "058", name: "GTBank" },
+  { code: "082", name: "Keystone Bank" },
+  { code: "50211", name: "Kuda MFB" },
+  { code: "50515", name: "Moniepoint MFB" },
+  { code: "999992", name: "OPay" },
+  { code: "999991", name: "PalmPay" },
+  { code: "076", name: "Polaris Bank" },
+  { code: "221", name: "Stanbic IBTC" },
+  { code: "232", name: "Sterling Bank" },
+  { code: "033", name: "UBA" },
+  { code: "032", name: "Union Bank" },
+  { code: "215", name: "Unity Bank" },
+  { code: "035", name: "Wema Bank" },
+  { code: "057", name: "Zenith Bank" },
+];
 
 function delay(ms = 160): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms + Math.floor(Math.random() * 140)));
@@ -136,6 +162,7 @@ function toWorkerMe(db: MockDB, worker: MockWorker): WorkerMe {
     verificationStatus: worker.verificationStatus,
     verificationNote: worker.verificationNote,
     onboardingComplete: worker.onboardingComplete,
+    payout: worker.payout ?? null,
     stats: {
       thisMonthJobs: monthPaid.length,
       thisMonthEarnings: earnings,
@@ -525,6 +552,38 @@ export const mockApi: HustlaApi = {
       const { worker } = requireWorker(db);
       worker.verificationStatus = "VERIFIED";
       worker.verificationNote = null;
+      persist();
+      return toWorkerMe(db, worker);
+    },
+
+    async banks(): Promise<BankOption[]> {
+      await delay(140);
+      return NIGERIAN_BANKS;
+    },
+
+    async savePayout(payload: PayoutPayload): Promise<WorkerMe> {
+      await delay(520);
+      const db = getDb();
+      const { user, worker } = requireWorker(db);
+      const bank = NIGERIAN_BANKS.find((b) => b.code === payload.bankCode);
+      if (!bank) fail("Choose a bank from the list.");
+      const accountNumber = (payload.accountNumber ?? "").replace(/[\s-]+/g, "");
+      if (!/^\d{10}$/.test(accountNumber)) fail("Enter your 10-digit bank account number.");
+      if (accountNumber === "0000000000") {
+        fail(
+          "We couldn't verify that account number. Check the bank and account number and try again.",
+          "PAYOUT_ACCOUNT_INVALID",
+          422
+        );
+      }
+      const payout: PayoutAccount = {
+        bankCode: bank.code,
+        bankName: bank.name,
+        accountName: (worker.name || user.name).toUpperCase(),
+        accountNumberMasked: "•".repeat(Math.max(accountNumber.length - 4, 0)) + accountNumber.slice(-4),
+        ready: true,
+      };
+      worker.payout = payout;
       persist();
       return toWorkerMe(db, worker);
     },

@@ -21,6 +21,8 @@ The checked-in `.env.local` runs the app in **live** mode against `http://localh
 
 Dev code is `123456` for any email address. Demo accounts: customer `ada@hustla.test`, workers `emeka@hustla.test` (Emeka, plumber) and `aisha@hustla.test` (Aisha, tailor). New sign-ups also give a Nigerian phone number, shared with a worker only after they accept a booking. The login page is a single page with a **Log in / Sign up** toggle; locations and trades cover all of Nigeria (see `src/lib/areas.ts` and `src/lib/trades.ts`).
 
+Workers add their payout bank account from **worker profile → Payout account** (`src/components/worker/payout-card.tsx`): the bank list comes from `GET /workers/banks`, the account number is verified server-side with the bank, and the saved account is shown masked. In mock mode the same contract runs in-browser (same 19-bank list, `0000000000` rejected as unverifiable); in live mode the API creates the Paystack subaccount so payments split automatically.
+
 ## Scripts
 
 ```bash
@@ -37,7 +39,7 @@ npx tsc --noEmit
 src/
   app/          routes: landing, login, search, workers/[id], book/[workerId], bookings, pay/[reference],
                 worker (dashboard, onboarding, profile), account, privacy
-  components/   UI kit (neobrutalist), app shell, worker + booking components
+  components/   UI kit (neobrutalist), app shell, worker + booking components (payout-card.tsx = payout account form)
   lib/
     api/        http client, live.ts (real API), index.ts (picks mock or live)
     mock/       in-browser demo backend with the same contract

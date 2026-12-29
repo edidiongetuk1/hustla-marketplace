@@ -18,8 +18,8 @@ Other scripts:
 | `pnpm dev` | Start with hot reload (`tsx watch`) |
 | `pnpm build` / `pnpm start` | Compile to `dist/` and run the compiled server |
 | `pnpm typecheck` | TypeScript check only |
-| `pnpm smoke` | Full HTTP contract test on a throwaway SQLite DB + local upload dir (35 checks) |
-| `pnpm smoke:pg` | Same 35 checks against PostgreSQL (in-process PGlite over the real pg wire protocol) |
+| `pnpm smoke` | Full HTTP contract test on a throwaway SQLite DB + local upload dir (39 checks) |
+| `pnpm smoke:pg` | Same 39 checks against PostgreSQL (in-process PGlite over the real pg wire protocol) |
 | `pnpm db:setup` | Prepare the configured database + storage: apply `db/schema.sql` to `DATABASE_URL` (or create the SQLite file) and create Supabase buckets if missing. Idempotent |
 | `pnpm db:reset` | Delete the local SQLite database and uploaded files; next start re-seeds (refuses to run when `DATABASE_URL` is set) |
 
@@ -82,9 +82,11 @@ Login is by email + 6-digit code. The phone number is collected once at sign-up 
 
 ### Workers (`/api/workers`)
 - `GET /search?tradeId=&area=` or `?tradeId=&lat=&lng=` → `{ workers: WorkerSummary[], center }` — Verified + onboarded only, sorted by `sort=nearest|rating|available`. Covers Nigeria nationwide: `area` accepts a city, neighbourhood or state name (e.g. `Calabar`, `Cross River`, `Port Harcourt`, `FCT` resolves to the state's main city)
-- `GET /me` → worker profile + stats (worker token)
+- `GET /me` → worker profile + stats (worker token), including `payout: { bankCode, bankName, accountName, accountNumberMasked, ready } | null`
 - `PUT /me` → save onboarding (trade, bio, area, rateFrom, portfolio, photoUrl)
 - `PATCH /me/availability` `{ available }`
+- `GET /banks` (auth) → `{ banks: [{ code, name }] }` — Nigerian bank list from the payment provider for the payout picker (Paystack `/bank?currency=NGN`, cached 24h per server instance; 19-bank list in mock mode)
+- `POST /me/payout` `{ bankCode, accountNumber }` (worker) → validates the 10-digit account number, resolves the account holder name with the bank, creates (or updates) the worker's Paystack subaccount with a 10% platform charge, stores the bank details + subaccount code on the worker and returns the updated worker profile. Errors: `400 VALIDATION` (missing bank / bad account number / unknown bank code), `422 PAYOUT_ACCOUNT_INVALID` (bank could not resolve the account), `502 PAYOUT_PROVIDER_ERROR` / `PAYOUT_SUBACCOUNT_FAILED` / `BANKS_UNAVAILABLE` (Paystack unavailable). If the stored subaccount no longer exists at Paystack (`PUT` returns 404) a new one is created automatically.
 - `POST /me/verification` `{ idType, idNumber, documentUrl }` → result only is stored; raw ID number is never persisted
 - `POST /me/demo-approve` → marks pending verification Verified (only when `ALLOW_DEMO_APPROVE`)
 - `GET /:id` → public worker profile with reviews (Verified only)
@@ -108,6 +110,8 @@ Status flow: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → 
 - `POST /webhook` — Paystack webhook (no bearer token; authenticated by `x-paystack-signature`, an HMAC-SHA512 of the raw request body using `PAYSTACK_SECRET_KEY`). `charge.success` marks the payment paid and the booking PAID after checking currency + exact kobo amount; `charge.failed` marks a pending payment failed. Replays are idempotent (Paystack retries). Returns `404` while `PAYMENT_PROVIDER=mock`, `401 INVALID_SIGNATURE` for a bad signature.
 
 `mock` provider returns `authorizationUrl: "/pay/<reference>"` with `mock: true`; the frontend's existing `/pay/[reference]` page calls `verify`. `paystack` provider initialises a real Paystack transaction (NGN, kobo) with `callback_url` set to `<FRONTEND_URL>/payments/callback` and verifies it server-side; card data never reaches this server. The webhook is the authoritative confirmation, so a charge still settles if the customer closes the browser before the callback runs; `/verify` stays as the fast path for the callback page, and both paths converge on the same guarded `COMPLETED → PAID` transition.
+
+**Split payments (automatic worker payout).** When the booking's worker has a payout subaccount, `/initiate` sends Paystack `subaccount`, `bearer: "account"` and `transaction_charge` = the commission in kobo (which overrides the subaccount percentage, so the Hustla account keeps exactly the recorded 10% and the worker's bank receives the remaining 90% automatically on settlement). Workers without a payout account are charged unsplit and settled manually. If Paystack rejects the split (HTTP 4xx — e.g. a stale or disabled subaccount after switching Paystack keys) the charge is retried once without the subaccount so the customer is never blocked; that payment then stays in the main account for manual settlement. Split setup failure is logged as a warning with the payment reference. Mock mode mirrors the payout endpoints (bank list, `0000000000` rejected with `PAYOUT_ACCOUNT_INVALID`, deterministic `ACCT_mock_…` subaccount codes) without moving money.
 
 ### Uploads
 - `POST /api/uploads` (auth) — multipart `file` + `purpose` (`portfolio` default → public URL: local `/uploads/...` or the Supabase public bucket; `id` → private storage, never served directly). Images only (jpeg/png/webp/gif), `MAX_UPLOAD_MB` limit. Returns `{ url }`.
@@ -138,7 +142,7 @@ Back-office endpoints used by the separate admin app (`../admin`). `POST /login`
 Swappable via env — each lives in `src/providers/`:
 - **Email**: `ConsoleEmailProvider` (dev), `BrevoEmailProvider` (production, Brevo transactional email API)
 - **ID verification**: `ManualReviewProvider` (pending admin review), `InstantCheckProvider` (format check)
-- **Payments**: `MockPaymentProvider` (dev), `PaystackPaymentProvider` (production)
+- **Payments**: `MockPaymentProvider` (dev), `PaystackPaymentProvider` (production) — both implement checkout init/verify/webhook plus payouts: bank list, account-name resolve, subaccount create/update
 - **Storage**: `LocalStorage` (dev disk) or `SupabaseStorage` (Supabase Storage REST API; public + private buckets)
 - **Database**: SQLite via `node:sqlite` (dev / default) or PostgreSQL via `pg` (when `DATABASE_URL` is set)
 
@@ -149,6 +153,7 @@ Swappable via env — each lives in `src/providers/`:
 - A worker only sees a customer's address and phone after accepting the booking.
 - Locations are only the worker's service area; there is no background or live tracking.
 - Card details are handled entirely by Paystack; the server never sees them.
+- Bank details (bank, account number, account name, subaccount code) are stored for payouts and returned only to the worker who owns them — always with the account number masked (`••••••6789`). Public worker profiles and search results never include them, and the smoke tests assert that. Secrets (`PAYSTACK_SECRET_KEY`) stay in env vars, never in the database or the repo.
 
 ## Demo data
 
@@ -180,4 +185,4 @@ db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is se
 - Hosting on Vercel (free tier): create a project from the repo with **Root Directory `backend`**. `vercel.json` builds with `pnpm build`, routes every request to `api/index.js` (the Express app booted once per warm instance), and bundles `db/schema.sql` so the schema apply still runs on boot. Keep the framework preset at **Other** (`"framework": null` in `vercel.json`): Vercel otherwise auto-detects the `express` dependency as its Express framework and compiles `src/*.ts` with its own TypeScript host, which breaks on pnpm's symlinked `@types/node`. `public/robots.txt` exists only so Vercel's static build has an output directory to collect; every request is still rewritten to the function by `vercel.json`, and the `Disallow: /` keeps crawlers off the API host. Serverless means read-only files, so `STORAGE_PROVIDER=supabase` is required; request bodies are capped at 4.5 MB, so keep `MAX_UPLOAD_MB` ≤ 3; and cold starts add a second or two to the first request after idle.
 - Email login codes (Brevo free tier): create a Brevo account, verify your sender address under *Senders, Domains & Dedicated IPs*, create an API key under *SMTP & API → API keys*, then set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and optionally `EMAIL_FROM_NAME`. Free plan: 300 emails/day. Without it, `EMAIL_PROVIDER=console` only logs codes to the server output (fine for dev, not production).
 - Keep every secret in `backend/.env` locally and in your host's env-var dashboard in production. Only `.env.example` placeholders belong in git; never put the service_role key or Paystack/Brevo secrets in `NEXT_PUBLIC_*` variables.
-- Payments (Paystack): set `PAYMENT_PROVIDER=paystack` and `PAYSTACK_SECRET_KEY`, then in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` (test mode and live mode each have their own webhook setting and keys). The callback return URL comes from `FRONTEND_URL`, so set that to your deployed app origin.
+- Payments (Paystack): set `PAYMENT_PROVIDER=paystack` and `PAYSTACK_SECRET_KEY`, then in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` (test mode and live mode each have their own webhook setting and keys). The callback return URL comes from `FRONTEND_URL`, so set that to your deployed app origin. Automatic payouts need a Paystack business account with subaccounts/splits enabled; subaccounts belong to the key (and business) that created them, so after switching to different Paystack keys payments to workers with old subaccounts fall back to unsplit charges (customer still pays; settle those payouts manually) until each worker re-saves their payout account, which recreates the subaccount. No new env vars are needed for v0.8.0.

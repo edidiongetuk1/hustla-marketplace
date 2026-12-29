@@ -68,6 +68,24 @@ export interface WorkerProfile extends WorkerSummary {
   memberSince: string;
 }
 
+export interface PayoutAccount {
+  bankCode: string;
+  bankName: string;
+  accountName: string;
+  accountNumberMasked: string;
+  ready: boolean;
+}
+
+export interface BankOption {
+  code: string;
+  name: string;
+}
+
+export interface PayoutPayload {
+  bankCode: string;
+  accountNumber: string;
+}
+
 export interface WorkerMe {
   tradeId: string | null;
   bio: string;
@@ -82,6 +100,7 @@ export interface WorkerMe {
   verificationStatus: VerificationStatus;
   verificationNote: string | null;
   onboardingComplete: boolean;
+  payout: PayoutAccount | null;
   stats: {
     thisMonthJobs: number;
     thisMonthEarnings: number;
@@ -275,6 +294,8 @@ export interface HustlaApi {
     setAvailability(available: boolean): Promise<WorkerMe>;
     submitVerification(payload: VerificationPayload): Promise<WorkerMe>;
     demoApprove(): Promise<WorkerMe>;
+    banks(): Promise<BankOption[]>;
+    savePayout(payload: PayoutPayload): Promise<WorkerMe>;
   };
   bookings: {
     create(payload: CreateBookingPayload): Promise<Booking>;
