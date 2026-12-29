@@ -19,7 +19,7 @@ The checked-in `.env.local` runs the app in **live** mode against `http://localh
 | `NEXT_PUBLIC_API_URL` | `http://localhost:4000/api` | Base URL of the API (live mode) |
 | `NEXT_PUBLIC_DEMO_TOOLS` | – | `1` shows demo helpers (test-account chips on login, "Demo: approve me now") in live mode; match backend `ALLOW_DEMO_APPROVE=true` |
 
-Dev OTP is `123456` for any phone number. Demo accounts: customer `0802 222 0001`, workers `0803 111 0001` (Emeka, plumber) and `0803 111 0003` (Aisha, tailor).
+Dev code is `123456` for any email address. Demo accounts: customer `ada@hustla.test`, workers `emeka@hustla.test` (Emeka, plumber) and `aisha@hustla.test` (Aisha, tailor). New sign-ups also give a Nigerian phone number, shared with a worker only after they accept a booking.
 
 ## Scripts
 

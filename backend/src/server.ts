@@ -8,10 +8,10 @@ const server = app.listen(config.port, () => {
   console.log(`Hustla API listening on http://localhost:${config.port}`);
   console.log(`  env=${config.nodeEnv}  db=${ctx.db.dialect}${config.databaseUrl ? " (DATABASE_URL)" : ` (${config.databasePath})`}  storage=${ctx.storage.name}`);
   console.log(
-    `  sms=${ctx.sms.name}  idVerification=${ctx.idVerification.name}  payments=${ctx.payments.name}  demoApprove=${config.allowDemoApprove}`
+    `  email=${ctx.email.name}  idVerification=${ctx.idVerification.name}  payments=${ctx.payments.name}  demoApprove=${config.allowDemoApprove}`
   );
   if (config.otp.devCode) {
-    console.log(`  OTP dev code: ${config.otp.devCode} (any phone number accepts it)`);
+    console.log(`  OTP dev code: ${config.otp.devCode} (any email address accepts it)`);
   }
 });
 

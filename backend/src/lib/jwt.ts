@@ -13,7 +13,7 @@ interface AuthTokenPayload {
 
 interface SignupTokenPayload {
   typ: "signup";
-  phone: string;
+  email: string;
 }
 
 interface AdminTokenPayload {
@@ -26,8 +26,8 @@ export function signAuthToken(config: Config, userId: string): string {
   return jwt.sign(payload, config.jwtSecret, { expiresIn: AUTH_TOKEN_TTL, algorithm: "HS256" });
 }
 
-export function signSignupToken(config: Config, phone: string): string {
-  const payload: SignupTokenPayload = { typ: "signup", phone };
+export function signSignupToken(config: Config, email: string): string {
+  const payload: SignupTokenPayload = { typ: "signup", email };
   return jwt.sign(payload, config.jwtSecret, { expiresIn: SIGNUP_TOKEN_TTL, algorithm: "HS256" });
 }
 
@@ -66,8 +66,8 @@ export function verifySignupToken(config: Config, token: string): string {
   try {
     const decoded = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] });
     if (typeof decoded === "object" && decoded !== null && (decoded as { typ?: unknown }).typ === "signup") {
-      const phone = (decoded as { phone?: unknown }).phone;
-      if (typeof phone === "string" && phone.length > 0) return phone;
+      const email = (decoded as { email?: unknown }).email;
+      if (typeof email === "string" && email.length > 0) return email;
     }
   } catch {
     // fall through to the uniform error below

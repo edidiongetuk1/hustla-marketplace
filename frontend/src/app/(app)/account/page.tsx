@@ -104,7 +104,8 @@ export default function AccountPage() {
                 <Badge tone={isWorker ? "lime" : "sun"}>{isWorker ? "Worker" : "Customer"}</Badge>
                 {isWorker && workerProfile?.verificationStatus === "VERIFIED" && <VerifiedBadge size="sm" />}
               </div>
-              <p className="mt-2 text-sm font-semibold text-muted">{formatPhone(user.phone)}</p>
+              <p className="mt-2 break-all text-sm font-semibold text-muted">{user.email}</p>
+              <p className="text-sm font-semibold text-muted">{formatPhone(user.phone)}</p>
             </div>
             <Button
               size="sm"
@@ -230,7 +231,8 @@ export default function AccountPage() {
           />
         </Field>
         <p className="mt-2 text-xs text-muted">
-          Your phone number ({formatPhone(user.phone)}) is your login. Contact support to change it.
+          You log in with your email ({user.email}). Your phone number is shared with a worker only after they accept
+          your booking.
         </p>
         <div className="mt-5 space-y-2.5">
           <Button size="lg" fullWidth loading={saving} onClick={handleSaveName}>

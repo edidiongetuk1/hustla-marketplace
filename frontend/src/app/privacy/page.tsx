@@ -14,7 +14,7 @@ const SECTIONS = [
   },
   {
     title: "What we collect",
-    body: "We collect only what a booking or a verification needs: your name, phone number, the area and address for a booking, job details, ratings, and — for workers — trade, rate, photos of past work, and identity verification results. We store the verification result, not the raw ID number. ID document images are deleted once verification is complete.",
+    body: "We collect only what a booking or a verification needs: your name, email address (used to log in), phone number, the area and address for a booking, job details, ratings, and — for workers — trade, rate, photos of past work, and identity verification results. We store the verification result, not the raw ID number. ID document images are deleted once verification is complete.",
   },
   {
     title: "Location",

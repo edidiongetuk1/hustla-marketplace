@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, Briefcase, Check, ShieldCheck, Smartphone, UserRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Briefcase, Check, Mail, ShieldCheck, UserRound } from "lucide-react";
 import { Logo } from "@/components/brand";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -11,15 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import { FullScreenLoader } from "@/components/ui/spinner";
 import { api, DEMO_TOOLS, errorMessage } from "@/lib/api";
-import { cn, formatPhone, isValidNgPhone, normalizePhone } from "@/lib/format";
+import { cn, isValidEmail, isValidNgPhone } from "@/lib/format";
 import type { Role } from "@/lib/types";
 
-type Step = "phone" | "otp" | "profile";
+type Step = "email" | "otp" | "profile";
 
 const DEMO_ACCOUNTS = [
-  { label: "Customer (Ada)", phone: "08022220001" },
-  { label: "Worker (Emeka · plumber)", phone: "08031110001" },
-  { label: "Worker (Aisha · tailor)", phone: "08031110003" },
+  { label: "Customer (Ada)", email: "ada@hustla.test" },
+  { label: "Worker (Emeka · plumber)", email: "emeka@hustla.test" },
+  { label: "Worker (Aisha · tailor)", email: "aisha@hustla.test" },
 ];
 
 function safeNext(next: string | null): string | null {
@@ -39,12 +39,13 @@ function LoginInner() {
   const { user, loading, loginWithSession } = useAuth();
   const { toast } = useToast();
 
-  const [step, setStep] = useState<Step>("phone");
-  const [phone, setPhone] = useState("");
+  const [step, setStep] = useState<Step>("email");
+  const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [devCode, setDevCode] = useState<string | null>(null);
   const [signupToken, setSignupToken] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [role, setRole] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,16 +63,16 @@ function LoginInner() {
 
   if (loading || user) return <FullScreenLoader />;
 
-  const requestCode = async (rawPhone: string) => {
+  const requestCode = async (rawEmail: string) => {
     setError(null);
     setNotice(null);
-    if (!isValidNgPhone(rawPhone)) {
-      setError("Enter a valid Nigerian phone number, e.g. 0803 123 4567.");
+    if (!isValidEmail(rawEmail)) {
+      setError("Enter a valid email address, e.g. name@example.com.");
       return;
     }
     setBusy(true);
     try {
-      const res = await api.auth.requestOtp(rawPhone);
+      const res = await api.auth.requestOtp(rawEmail);
       setDevCode(res.devCode ?? null);
       setCode("");
       setStep("otp");
@@ -93,7 +94,7 @@ function LoginInner() {
     }
     setBusy(true);
     try {
-      const res = await api.auth.verifyOtp(phone, code.trim());
+      const res = await api.auth.verifyOtp(email, code.trim());
       if (res.status === "AUTHENTICATED") {
         await loginWithSession({ token: res.token, user: res.user });
         toast(`Welcome back, ${res.user.name.split(" ")[0]}!`);
@@ -125,13 +126,17 @@ function LoginInner() {
       setError("Please enter your full name.");
       return;
     }
+    if (!isValidNgPhone(phone)) {
+      setError("Enter a valid Nigerian phone number, e.g. 0803 123 4567.");
+      return;
+    }
     if (!role) {
       setError("Choose whether you want to hire or find work.");
       return;
     }
     setBusy(true);
     try {
-      const session = await api.auth.completeSignup({ signupToken, name: name.trim(), role });
+      const session = await api.auth.completeSignup({ signupToken, name: name.trim(), phone, role });
       await loginWithSession(session);
       toast(`Welcome to Hustla, ${session.user.name.split(" ")[0]}!`);
       router.replace(role === "WORKER" ? "/worker/onboarding" : nextParam && !isWorkerArea(nextParam) ? nextParam : "/search");
@@ -142,7 +147,7 @@ function LoginInner() {
     }
   };
 
-  const stepIndex = step === "phone" ? 0 : step === "otp" ? 1 : 2;
+  const stepIndex = step === "email" ? 0 : step === "otp" ? 1 : 2;
 
   return (
     <div className="flex min-h-dvh flex-col bg-dots">
@@ -158,7 +163,7 @@ function LoginInner() {
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pb-10">
         <div className="mb-5 flex items-center gap-2">
-          {["Phone", "Code", "About you"].map((label, i) => (
+          {["Email", "Code", "About you"].map((label, i) => (
             <div key={label} className="flex flex-1 items-center gap-2">
               <span
                 className={cn(
@@ -175,33 +180,34 @@ function LoginInner() {
         </div>
 
         <div className="rounded-3xl border-2 border-ink bg-card p-5 shadow-nb-lg sm:p-6">
-          {step === "phone" && (
+          {step === "email" && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void requestCode(phone);
+                void requestCode(email);
               }}
               className="space-y-5"
               noValidate
             >
               <div>
                 <div className="grid h-12 w-12 place-items-center rounded-xl border-2 border-ink bg-zest shadow-nb-sm">
-                  <Smartphone className="h-6 w-6" strokeWidth={2.4} />
+                  <Mail className="h-6 w-6" strokeWidth={2.4} />
                 </div>
                 <h1 className="mt-4 font-display text-2xl uppercase tracking-tight">Log in or sign up</h1>
                 <p className="mt-1.5 text-sm text-ink/70">
-                  Enter your phone number and we&apos;ll text you a 6-digit code. No passwords needed.
+                  Enter your email and we&apos;ll send you a 6-digit code. No passwords needed.
                 </p>
               </div>
 
-              <Field label="Phone number" htmlFor="login-phone" required error={error}>
+              <Field label="Email address" htmlFor="login-email" required error={error}>
                 <Input
-                  id="login-phone"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="0803 123 4567"
-                  inputMode="tel"
-                  autoComplete="tel"
+                  id="login-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  inputMode="email"
+                  autoComplete="email"
                   autoFocus
                   invalid={!!error}
                 />
@@ -212,7 +218,7 @@ function LoginInner() {
               </Button>
 
               <p className="text-center text-xs text-muted">
-                Standard SMS rates may apply. By continuing you agree to our{" "}
+                By continuing you agree to our{" "}
                 <Link href="/privacy" className="font-bold text-ink underline underline-offset-2">
                   privacy notice
                 </Link>
@@ -225,9 +231,9 @@ function LoginInner() {
                   <div className="mt-2 flex flex-wrap gap-2">
                     {DEMO_ACCOUNTS.map((acc) => (
                       <button
-                        key={acc.phone}
+                        key={acc.email}
                         type="button"
-                        onClick={() => setPhone(acc.phone)}
+                        onClick={() => setEmail(acc.email)}
                         className="rounded-lg border-2 border-ink bg-card px-2 py-1 text-[11px] font-bold shadow-nb-xs transition active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
                       >
                         {acc.label}
@@ -235,7 +241,7 @@ function LoginInner() {
                     ))}
                   </div>
                   <p className="mt-2 text-[11px] text-muted">
-                    Any phone number works — new numbers will be asked to create an account. Test OTP is{" "}
+                    Any email works — new emails will be asked to create an account. Test code is{" "}
                     <span className="font-bold text-ink">123456</span>.
                   </p>
                 </div>
@@ -249,18 +255,17 @@ function LoginInner() {
                 <button
                   type="button"
                   onClick={() => {
-                    setStep("phone");
+                    setStep("email");
                     setError(null);
                     setNotice(null);
                   }}
                   className="inline-flex items-center gap-1.5 text-sm font-bold text-ink/70 hover:text-ink"
                 >
-                  <ArrowLeft className="h-4 w-4" strokeWidth={2.6} /> Change number
+                  <ArrowLeft className="h-4 w-4" strokeWidth={2.6} /> Change email
                 </button>
                 <h1 className="mt-4 font-display text-2xl uppercase tracking-tight">Enter your code</h1>
                 <p className="mt-1.5 text-sm text-ink/70">
-                  We sent a 6-digit code to{" "}
-                  <span className="font-bold text-ink">{formatPhone(normalizePhone(phone))}</span>.
+                  We sent a 6-digit code to <span className="font-bold text-ink">{email.trim()}</span>.
                 </p>
               </div>
 
@@ -302,7 +307,7 @@ function LoginInner() {
                 disabled={busy}
                 onClick={() => {
                   setNotice("A new code is on its way.");
-                  void requestCode(phone);
+                  void requestCode(email);
                 }}
                 className="w-full text-center text-sm font-bold text-ink/70 underline underline-offset-2 hover:text-ink disabled:opacity-50"
               >
@@ -323,7 +328,7 @@ function LoginInner() {
                 </p>
               </div>
 
-              <Field label="Full name" htmlFor="signup-name" required error={error}>
+              <Field label="Full name" htmlFor="signup-name" required>
                 <Input
                   id="signup-name"
                   value={name}
@@ -331,9 +336,30 @@ function LoginInner() {
                   placeholder="e.g. Adaeze Obi"
                   autoComplete="name"
                   autoFocus
-                  invalid={!!error}
                 />
               </Field>
+
+              <Field
+                label="Phone number"
+                htmlFor="signup-phone"
+                required
+                hint="We only share it with a worker after they accept your booking."
+              >
+                <Input
+                  id="signup-phone"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="0803 123 4567"
+                  inputMode="tel"
+                  autoComplete="tel"
+                />
+              </Field>
+
+              {error && (
+                <p className="text-xs font-bold text-danger" role="alert">
+                  {error}
+                </p>
+              )}
 
               <div>
                 <span className="mb-1.5 block text-sm font-bold">
@@ -398,7 +424,7 @@ function LoginInner() {
         </div>
 
         <div className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-muted">
-          <ShieldCheck className="h-4 w-4" strokeWidth={2.4} /> Your number is only used for login and booking updates.
+          <ShieldCheck className="h-4 w-4" strokeWidth={2.4} /> Your email is only used for login and booking updates.
         </div>
       </main>
     </div>

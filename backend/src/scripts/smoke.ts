@@ -80,13 +80,13 @@ function ok(label: string): void {
   console.log(`  ok ${String(step).padStart(2, "0")}  ${label}`);
 }
 
-async function login(phone: string, base = BASE): Promise<string> {
-  const req = await api("POST", "/api/auth/otp/request", { base, body: { phone } });
+async function login(email: string, base = BASE): Promise<string> {
+  const req = await api("POST", "/api/auth/otp/request", { base, body: { email } });
   assert.equal(req.status, 200, JSON.stringify(req.body));
   assert.equal(req.body.sent, true);
   assert.equal(req.body.devCode, OTP);
   assert.equal(req.body.expiresInSeconds, 300);
-  const ver = await api("POST", "/api/auth/otp/verify", { base, body: { phone, code: OTP } });
+  const ver = await api("POST", "/api/auth/otp/verify", { base, body: { email, code: OTP } });
   assert.equal(ver.status, 200, JSON.stringify(ver.body));
   assert.equal(ver.body.status, "AUTHENTICATED");
   return ver.body.token as string;
@@ -109,7 +109,8 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     frontendUrl: "http://localhost:3000",
     allowDemoApprove: true,
     admin: { email: "admin@hustla.ng", password: "smoke-admin-pass" },
-    otp: { ...base.otp, provider: "console", devCode: OTP, termiiApiKey: "" },
+    email: { ...base.email, provider: "console", brevoApiKey: "", fromEmail: "", fromName: "Hustla" },
+    otp: { ...base.otp, devCode: OTP },
     idVerification: { provider: "manual" },
     payments: { ...base.payments, provider: "mock" },
     storage: {
@@ -132,7 +133,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   const health = await api("GET", "/api/health");
   assert.equal(health.status, 200);
   assert.equal(health.body.ok, true);
-  assert.equal(health.body.providers.sms, "console");
+  assert.equal(health.body.providers.email, "console");
   assert.equal(health.body.providers.payments, "mock");
   assert.equal(health.body.providers.idVerification, "manual");
   ok("health check reports providers");
@@ -164,18 +165,20 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   // --- Auth: existing customer ---
   expectError(await api("GET", "/api/auth/me"), 401, "UNAUTHORIZED");
   expectError(await api("GET", "/api/auth/me", { token: "not-a-jwt" }), 401, "UNAUTHORIZED");
-  const otpReq = await api("POST", "/api/auth/otp/request", { body: { phone: "08022220001" } });
+  expectError(await api("POST", "/api/auth/otp/request", { body: { email: "not-an-email" } }), 400, "VALIDATION");
+  const otpReq = await api("POST", "/api/auth/otp/request", { body: { email: "  Ada@Hustla.test " } });
   assert.equal(otpReq.status, 200);
   assert.equal(otpReq.body.devCode, OTP);
   expectError(
-    await api("POST", "/api/auth/otp/verify", { body: { phone: "08022220001", code: "000000" } }),
+    await api("POST", "/api/auth/otp/verify", { body: { email: "ada@hustla.test", code: "000000" } }),
     400,
     "INVALID_OTP"
   );
-  const adaLogin = await api("POST", "/api/auth/otp/verify", { body: { phone: "08022220001", code: OTP } });
+  const adaLogin = await api("POST", "/api/auth/otp/verify", { body: { email: "ada@hustla.test", code: OTP } });
   assert.equal(adaLogin.status, 200);
   assert.equal(adaLogin.body.status, "AUTHENTICATED");
   assert.equal(adaLogin.body.user.name, "Adaeze Obi");
+  assert.equal(adaLogin.body.user.email, "ada@hustla.test");
   assert.equal(adaLogin.body.user.phone, "+2348022220001");
   assert.equal(adaLogin.body.user.role, "CUSTOMER");
   const adaToken = adaLogin.body.token as string;
@@ -183,31 +186,53 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   const adaMe = await api("GET", "/api/auth/me", { token: adaToken });
   assert.equal(adaMe.status, 200);
   assert.equal(adaMe.body.user.id, "u_ada");
+  assert.equal(adaMe.body.user.email, "ada@hustla.test");
   assert.equal(adaMe.body.workerProfile, null);
-  ok("customer OTP login + /auth/me");
+  ok("customer email code login + /auth/me");
 
   expectError(
-    await api("POST", "/api/auth/signup/complete", { body: { signupToken: "bogus", name: "X Y", role: "WORKER" } }),
+    await api("POST", "/api/auth/signup/complete", {
+      body: { signupToken: "bogus", name: "X Y", phone: "0809 111 0001", role: "WORKER" },
+    }),
     400,
     "SIGNUP_EXPIRED"
   );
-  const newOtp = await api("POST", "/api/auth/otp/verify", { body: { phone: "0809 111 0001", code: OTP } });
+  const newOtp = await api("POST", "/api/auth/otp/verify", { body: { email: "tola@hustla.test", code: OTP } });
   assert.equal(newOtp.body.status, "NEEDS_PROFILE");
   const signupToken = newOtp.body.signupToken as string;
   expectError(
-    await api("POST", "/api/auth/signup/complete", { body: { signupToken, name: "T", role: "WORKER" } }),
+    await api("POST", "/api/auth/signup/complete", {
+      body: { signupToken, name: "T", phone: "0809 111 0001", role: "WORKER" },
+    }),
     400,
     "VALIDATION"
   );
   expectError(
-    await api("POST", "/api/auth/signup/complete", { body: { signupToken, name: "Tola Ade", role: "ADMIN" } }),
+    await api("POST", "/api/auth/signup/complete", {
+      body: { signupToken, name: "Tola Ade", phone: "12345", role: "WORKER" },
+    }),
     400,
     "VALIDATION"
   );
+  expectError(
+    await api("POST", "/api/auth/signup/complete", {
+      body: { signupToken, name: "Tola Ade", phone: "0809 111 0001", role: "ADMIN" },
+    }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/auth/signup/complete", {
+      body: { signupToken, name: "Tola Ade", phone: "0802 222 0001", role: "WORKER" },
+    }),
+    409,
+    "PHONE_IN_USE"
+  );
   const newSignup = await api("POST", "/api/auth/signup/complete", {
-    body: { signupToken, name: "Tola Ade", role: "WORKER" },
+    body: { signupToken, name: "Tola Ade", phone: "0809 111 0001", role: "WORKER" },
   });
   assert.equal(newSignup.status, 200);
+  assert.equal(newSignup.body.user.email, "tola@hustla.test");
   assert.equal(newSignup.body.user.phone, "+2348091110001");
   assert.equal(newSignup.body.user.role, "WORKER");
   const newWorkerToken = newSignup.body.token as string;
@@ -216,12 +241,12 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(newWorkerMe.body.onboardingComplete, false);
   assert.equal(newWorkerMe.body.tradeId, null);
   assert.equal(newWorkerMe.body.verificationStatus, "UNVERIFIED");
-  ok("new worker signup via OTP -> signupToken -> account + worker shell");
+  ok("new worker signup via email code -> signupToken -> account (phone collected) + worker shell");
 
   // Customer tokens cannot use worker endpoints; workers cannot book.
   expectError(await api("GET", "/api/workers/me", { token: adaToken }), 403, "FORBIDDEN");
-  const emekaToken = await login("08031110001");
-  const aishaToken = await login("08031110003");
+  const emekaToken = await login("emeka@hustla.test");
+  const aishaToken = await login("aisha@hustla.test");
   ok("demo worker logins (Emeka, Aisha)");
 
   // --- Search ---
@@ -1142,6 +1167,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     verifyStatus: "success" as "success" | "failed" | "pending",
     verifyAmountOverride: null as number | null,
     initialized: new Map<string, number>(),
+    initEmails: new Map<string, string>(),
   };
   const fakePaystack = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -1161,9 +1187,11 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
         const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
           reference: string;
           amount: number;
+          email: string;
         };
         paystackState.initCount += 1;
         paystackState.initialized.set(payload.reference, payload.amount);
+        paystackState.initEmails.set(payload.reference, payload.email);
         send({
           status: true,
           message: "Authorization URL created",
@@ -1214,8 +1242,8 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(psHealth.body.providers.payments, "paystack");
     assert.equal(psHealth.body.providers.database, ctx.db.dialect);
 
-    const psCustomer = await login("+2348022220001", psBase);
-    const psWorker = await login("+2348031110001", psBase);
+    const psCustomer = await login("ada@hustla.test", psBase);
+    const psWorker = await login("emeka@hustla.test", psBase);
     const makeCompletedBooking = async (description: string, price: number): Promise<string> => {
       const createdRes = await api("POST", "/api/bookings", {
         base: psBase,
@@ -1267,6 +1295,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(init1.status, 200, JSON.stringify(init1.body));
     assert.equal(init1.body.mock, false);
     assert.equal(init1.body.authorizationUrl, `https://checkout.paystack.test/${init1.body.reference}`);
+    assert.equal(paystackState.initEmails.get(init1.body.reference), "ada@hustla.test");
 
     const successBody = JSON.stringify({
       event: "charge.success",

@@ -29,6 +29,15 @@ export function isValidNgPhone(input: string): boolean {
   return /^\+234[789]\d{9}$/.test(phone);
 }
 
+export function normalizeEmail(input: string): string {
+  return input.trim().toLowerCase();
+}
+
+export function isValidEmail(input: string): boolean {
+  const email = normalizeEmail(input);
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
 export function formatPhone(phone: string): string {
   if (phone.startsWith("+234") && phone.length === 14) {
     return `0${phone.slice(4, 7)} ${phone.slice(7, 10)} ${phone.slice(10)}`;

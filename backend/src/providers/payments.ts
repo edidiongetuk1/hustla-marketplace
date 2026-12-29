@@ -6,7 +6,7 @@ export interface PaymentInitInput {
   reference: string;
   amountNaira: number;
   bookingId: string;
-  customerPhone: string;
+  customerEmail: string;
   customerName: string;
 }
 
@@ -80,7 +80,7 @@ export class PaystackPaymentProvider implements PaymentProvider {
   ) {}
 
   async initiate(input: PaymentInitInput): Promise<PaymentInitResult> {
-    const email = `${input.customerPhone.replace(/\D/g, "")}@pay.hustla.ng`;
+    const email = input.customerEmail;
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}/transaction/initialize`, {

@@ -5,6 +5,7 @@ export type Role = "CUSTOMER" | "WORKER";
 export interface User {
   id: string;
   name: string;
+  email: string;
   phone: string;
   role: Role;
   createdAt: string;
@@ -306,6 +307,7 @@ export interface AdminPaymentsResult {
 export interface UserRow {
   id: string;
   name: string;
+  email: string;
   phone: string;
   role: Role;
   created_at: string;
@@ -403,8 +405,8 @@ export interface VerificationRow {
   reviewed_at: string | null;
 }
 
-export interface OtpRow {
-  phone: string;
+export interface EmailOtpRow {
+  email: string;
   code_hash: string;
   expires_at: number;
   attempts: number;

@@ -80,8 +80,8 @@ export interface MockDB {
   seq: number;
 }
 
-const DB_KEY = "hustla_mock_db_v2";
-const DB_VERSION = 2;
+const DB_KEY = "hustla_mock_db_v3";
+const DB_VERSION = 3;
 
 const REVIEWER_NAMES = [
   "Chiamaka A.",
@@ -407,6 +407,7 @@ export function createSeedDb(): MockDB {
     {
       id: "u_ada",
       name: "Adaeze Obi",
+      email: "ada@hustla.test",
       phone: "+2348022220001",
       role: "CUSTOMER",
       createdAt: "2026-12-01T09:00:00.000Z",
@@ -414,6 +415,7 @@ export function createSeedDb(): MockDB {
     {
       id: "u_w1",
       name: "Emeka Okafor",
+      email: "emeka@hustla.test",
       phone: "+2348031110001",
       role: "WORKER",
       createdAt: "2026-08-12T09:00:00.000Z",
@@ -421,6 +423,7 @@ export function createSeedDb(): MockDB {
     {
       id: "u_w3",
       name: "Aisha Bello",
+      email: "aisha@hustla.test",
       phone: "+2348031110003",
       role: "WORKER",
       createdAt: "2026-06-21T09:00:00.000Z",

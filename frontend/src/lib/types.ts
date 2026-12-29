@@ -3,6 +3,7 @@ export type Role = "CUSTOMER" | "WORKER";
 export interface User {
   id: string;
   name: string;
+  email: string;
   phone: string;
   role: Role;
   createdAt: string;
@@ -108,6 +109,7 @@ export type OtpVerifyResult =
 export interface SignupPayload {
   signupToken: string;
   name: string;
+  phone: string;
   role: Role;
 }
 
@@ -259,8 +261,8 @@ export interface HustlaApi {
     join(payload: WaitlistPayload): Promise<WaitlistResult>;
   };
   auth: {
-    requestOtp(phone: string): Promise<OtpRequestResult>;
-    verifyOtp(phone: string, code: string): Promise<OtpVerifyResult>;
+    requestOtp(email: string): Promise<OtpRequestResult>;
+    verifyOtp(email: string, code: string): Promise<OtpVerifyResult>;
     completeSignup(payload: SignupPayload): Promise<AuthSession>;
     me(): Promise<MeResponse>;
     updateMe(patch: { name?: string }): Promise<User>;

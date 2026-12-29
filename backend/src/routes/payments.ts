@@ -132,7 +132,7 @@ export function paymentsRouter(ctx: AppContext): Router {
       reference: payment.reference,
       amountNaira: payment.amount,
       bookingId: booking.id,
-      customerPhone: user.phone,
+      customerEmail: user.email,
       customerName: user.name,
     });
     res.json(init);

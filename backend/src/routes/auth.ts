@@ -1,24 +1,25 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import type { AppContext } from "../context.js";
-import { isValidNgPhone, normalizePhone } from "../domain/format.js";
+import { isValidEmail, isValidNgPhone, normalizeEmail, normalizePhone } from "../domain/format.js";
 import { pickAvatarColor } from "../domain/trades.js";
-import type { OtpRow, Role, UserRow } from "../domain/types.js";
+import type { EmailOtpRow, Role, UserRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
 import { nextSeq } from "../lib/db.js";
 import { signAuthToken, signSignupToken, verifySignupToken } from "../lib/jwt.js";
 import { bodyOf, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
 import { authed, requireAuth } from "../middleware/auth.js";
-import { otpMessage } from "../providers/sms.js";
+import { otpEmail } from "../providers/email.js";
 import { toWorkerMe, userToJson } from "../services/views.js";
 import { workerOf } from "../services/access.js";
 
+const EMAIL_ERROR = "Enter a valid email address, e.g. name@example.com.";
 const PHONE_ERROR = "Enter a valid Nigerian phone number, e.g. 0803 123 4567.";
-const OTP_ERROR = "That code is incorrect. Check your messages and try again.";
+const OTP_ERROR = "That code is incorrect. Check your email and try again.";
 
-function hashOtp(secret: string, phone: string, code: string): string {
-  return crypto.createHmac("sha256", secret).update(`${phone}:${code}`).digest("hex");
+function hashOtp(secret: string, email: string, code: string): string {
+  return crypto.createHmac("sha256", secret).update(`${email}:${code}`).digest("hex");
 }
 
 function safeEqualHex(a: string, b: string): boolean {
@@ -34,34 +35,34 @@ export function authRouter(ctx: AppContext): Router {
 
   router.post("/otp/request", async (req, res) => {
     const body = bodyOf(req);
-    const rawPhone = str(body.phone);
-    if (!isValidNgPhone(rawPhone)) fail(PHONE_ERROR);
-    const phone = normalizePhone(rawPhone);
+    const rawEmail = str(body.email);
+    if (!isValidEmail(rawEmail)) fail(EMAIL_ERROR);
+    const email = normalizeEmail(rawEmail);
     const now = Date.now();
-    const existing = await db.get<OtpRow>("SELECT * FROM otp_codes WHERE phone = ?", [phone]);
+    const existing = await db.get<EmailOtpRow>("SELECT * FROM email_otp_codes WHERE email = ?", [email]);
 
-    // Resend throttling applies to real SMS delivery. The dev code is fixed and free.
+    // Resend throttling applies to real email delivery. The dev code is fixed and free.
     if (!config.otp.devCode && existing && now - existing.last_sent_at < config.otp.resendCooldownSeconds * 1000) {
       fail("Please wait a few seconds before requesting another code.", "TOO_MANY_REQUESTS", 429);
     }
 
     const code = config.otp.devCode || String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
     try {
-      await ctx.sms.send(phone, otpMessage(config, code));
+      await ctx.email.send(email, otpEmail(config, code));
     } catch (error) {
-      console.error("[otp] SMS delivery failed:", error instanceof Error ? error.message : error);
-      fail("We couldn't send your code right now. Please try again.", "SMS_FAILED", 502);
+      console.error("[otp] Email delivery failed:", error instanceof Error ? error.message : error);
+      fail("We couldn't send your code right now. Please try again.", "EMAIL_FAILED", 502);
     }
 
     await db.run(
-      `INSERT INTO otp_codes (phone, code_hash, expires_at, attempts, last_sent_at)
+      `INSERT INTO email_otp_codes (email, code_hash, expires_at, attempts, last_sent_at)
        VALUES (?, ?, ?, 0, ?)
-       ON CONFLICT(phone) DO UPDATE SET
+       ON CONFLICT(email) DO UPDATE SET
          code_hash = excluded.code_hash,
          expires_at = excluded.expires_at,
          attempts = 0,
          last_sent_at = excluded.last_sent_at`,
-      [phone, hashOtp(config.jwtSecret, phone, code), now + config.otp.expiresInSeconds * 1000, now]
+      [email, hashOtp(config.jwtSecret, email, code), now + config.otp.expiresInSeconds * 1000, now]
     );
 
     res.json({
@@ -73,62 +74,75 @@ export function authRouter(ctx: AppContext): Router {
 
   router.post("/otp/verify", async (req, res) => {
     const body = bodyOf(req);
-    const rawPhone = str(body.phone);
-    if (!isValidNgPhone(rawPhone)) fail(PHONE_ERROR);
-    const phone = normalizePhone(rawPhone);
+    const rawEmail = str(body.email);
+    if (!isValidEmail(rawEmail)) fail(EMAIL_ERROR);
+    const email = normalizeEmail(rawEmail);
     const code = str(body.code).trim();
 
     if (config.otp.devCode) {
       if (code !== config.otp.devCode) fail(OTP_ERROR, "INVALID_OTP");
     } else {
-      const row = await db.get<OtpRow>("SELECT * FROM otp_codes WHERE phone = ?", [phone]);
+      const row = await db.get<EmailOtpRow>("SELECT * FROM email_otp_codes WHERE email = ?", [email]);
       if (!row) fail("Request a code before continuing.", "OTP_REQUIRED");
       if (Date.now() > row.expires_at) {
-        await db.run("DELETE FROM otp_codes WHERE phone = ?", [phone]);
+        await db.run("DELETE FROM email_otp_codes WHERE email = ?", [email]);
         fail("That code has expired. Request a new one.", "OTP_EXPIRED");
       }
       if (row.attempts >= config.otp.maxAttempts) {
         fail("Too many incorrect attempts. Request a new code.", "TOO_MANY_ATTEMPTS", 429);
       }
-      if (!safeEqualHex(row.code_hash, hashOtp(config.jwtSecret, phone, code))) {
-        await db.run("UPDATE otp_codes SET attempts = attempts + 1 WHERE phone = ?", [phone]);
+      if (!safeEqualHex(row.code_hash, hashOtp(config.jwtSecret, email, code))) {
+        await db.run("UPDATE email_otp_codes SET attempts = attempts + 1 WHERE email = ?", [email]);
         fail(OTP_ERROR, "INVALID_OTP");
       }
       // One-time use.
-      await db.run("DELETE FROM otp_codes WHERE phone = ?", [phone]);
+      await db.run("DELETE FROM email_otp_codes WHERE email = ?", [email]);
     }
 
-    const user = await db.get<UserRow>("SELECT * FROM users WHERE phone = ?", [phone]);
+    const user = await db.get<UserRow>("SELECT * FROM users WHERE email = ?", [email]);
     if (user) {
       res.json({ status: "AUTHENTICATED", token: signAuthToken(config, user.id), user: userToJson(user) });
       return;
     }
-    res.json({ status: "NEEDS_PROFILE", signupToken: signSignupToken(config, phone) });
+    res.json({ status: "NEEDS_PROFILE", signupToken: signSignupToken(config, email) });
   });
 
   router.post("/signup/complete", async (req, res) => {
     const body = bodyOf(req);
-    const phone = verifySignupToken(config, str(body.signupToken));
+    const email = verifySignupToken(config, str(body.signupToken));
     const name = str(body.name).trim();
     if (name.length < 2) fail("Please enter your full name.");
     const role = str(body.role);
     if (role !== "CUSTOMER" && role !== "WORKER") {
       fail("Choose whether you want to hire or find work.");
     }
+    const rawPhone = str(body.phone);
+    if (!isValidNgPhone(rawPhone)) fail(PHONE_ERROR);
+    const phone = normalizePhone(rawPhone);
 
-    const existing = await db.get<UserRow>("SELECT * FROM users WHERE phone = ?", [phone]);
+    const existing = await db.get<UserRow>("SELECT * FROM users WHERE email = ?", [email]);
     if (existing) {
       res.json({ token: signAuthToken(config, existing.id), user: userToJson(existing) });
       return;
     }
 
+    const phoneOwner = await db.get<UserRow>("SELECT * FROM users WHERE phone = ?", [phone]);
+    if (phoneOwner) {
+      fail(
+        "That phone number is already linked to another account. Use a different number or log in with your email.",
+        "PHONE_IN_USE",
+        409
+      );
+    }
+
     const user = await db.transaction(async (tx) => {
       const seq = await nextSeq(tx);
       const createdAt = nowIso();
-      const row: UserRow = { id: `u_${seq}`, name, phone, role: role as Role, created_at: createdAt };
-      await tx.run("INSERT INTO users (id, name, phone, role, created_at) VALUES (?, ?, ?, ?, ?)", [
+      const row: UserRow = { id: `u_${seq}`, name, email, phone, role: role as Role, created_at: createdAt };
+      await tx.run("INSERT INTO users (id, name, email, phone, role, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
         row.id,
         row.name,
+        row.email,
         row.phone,
         row.role,
         row.created_at,

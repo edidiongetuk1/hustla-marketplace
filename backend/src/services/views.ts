@@ -21,6 +21,7 @@ export function userToJson(row: UserRow): User {
   return {
     id: row.id,
     name: row.name,
+    email: row.email,
     phone: row.phone,
     role: row.role,
     createdAt: row.created_at,

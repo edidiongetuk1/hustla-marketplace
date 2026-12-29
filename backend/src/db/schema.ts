@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS counters (
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  email TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL CHECK (role IN ('CUSTOMER', 'WORKER')),
   created_at TEXT NOT NULL
@@ -133,9 +134,9 @@ CREATE TABLE IF NOT EXISTS waitlist (
   created_at TEXT NOT NULL
 );
 
--- One active OTP per phone number. Only an HMAC of the code is kept.
-CREATE TABLE IF NOT EXISTS otp_codes (
-  phone TEXT PRIMARY KEY,
+-- One active login code per email address. Only an HMAC of the code is kept.
+CREATE TABLE IF NOT EXISTS email_otp_codes (
+  email TEXT PRIMARY KEY,
   code_hash TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,

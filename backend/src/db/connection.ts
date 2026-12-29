@@ -10,6 +10,7 @@ import { SqliteDb } from "./sqlite.js";
 // Columns added after local databases already existed. `CREATE TABLE IF NOT EXISTS` does not
 // touch existing tables, so older SQLite files get these via ALTER TABLE on startup.
 const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  { table: "users", column: "email", ddl: "email TEXT" },
   { table: "workers", column: "suspended", ddl: "suspended INTEGER NOT NULL DEFAULT 0" },
   { table: "bookings", column: "status_before_dispute", ddl: "status_before_dispute TEXT" },
   {
@@ -21,6 +22,16 @@ const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "bookings", column: "resolved_at", ddl: "resolved_at TIMESTAMPTZ" },
 ];
 
+// Login identity moved from phone to email (v0.6.0). Older SQLite files get the demo
+// account emails, the unique email index, and lose the retired phone-keyed otp_codes table.
+const EMAIL_LOGIN_MIGRATION_SQL = `
+UPDATE users SET email = 'ada@hustla.test' WHERE id = 'u_ada' AND email IS NULL;
+UPDATE users SET email = 'emeka@hustla.test' WHERE id = 'u_w1' AND email IS NULL;
+UPDATE users SET email = 'aisha@hustla.test' WHERE id = 'u_w3' AND email IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email);
+DROP TABLE IF EXISTS otp_codes;
+`;
+
 function applyColumnMigrations(db: DatabaseSync): void {
   for (const { table, column, ddl } of ADDED_COLUMNS) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -28,6 +39,7 @@ function applyColumnMigrations(db: DatabaseSync): void {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl};`);
     }
   }
+  db.exec(EMAIL_LOGIN_MIGRATION_SQL);
 }
 
 export function openSqlite(databasePath: string): SqliteDb {

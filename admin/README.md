@@ -2,7 +2,7 @@
 
 Back-office app for Hustla — a separate Next.js app that talks to the Hustla API only over HTTP
 (`/api/admin/*`). It is not the customer/worker app: staff sign in with an email + password
-configured on the backend, not a phone OTP.
+configured on the backend, not a customer one-time code.
 
 Runs on **http://localhost:3001**.
 

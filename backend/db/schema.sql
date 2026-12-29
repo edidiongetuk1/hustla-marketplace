@@ -17,10 +17,19 @@ CREATE TABLE IF NOT EXISTS counters (
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  email TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
   role TEXT NOT NULL CHECK (role IN ('CUSTOMER', 'WORKER')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Login identity moved from phone to email (v0.6.0). Existing databases get the email
+-- column, the unique index and the demo-account emails here; fresh ones already have them.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+UPDATE users SET email = 'ada@hustla.test' WHERE id = 'u_ada' AND email IS NULL;
+UPDATE users SET email = 'emeka@hustla.test' WHERE id = 'u_w1' AND email IS NULL;
+UPDATE users SET email = 'aisha@hustla.test' WHERE id = 'u_w3' AND email IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email);
 
 CREATE TABLE IF NOT EXISTS workers (
   id TEXT PRIMARY KEY,
@@ -141,9 +150,12 @@ CREATE TABLE IF NOT EXISTS waitlist (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- One active OTP per phone number. Only an HMAC of the code is kept.
-CREATE TABLE IF NOT EXISTS otp_codes (
-  phone TEXT PRIMARY KEY,
+-- Login codes moved from phone to email (v0.6.0); the old phone-keyed table is retired.
+DROP TABLE IF EXISTS otp_codes;
+
+-- One active login code per email address. Only an HMAC of the code is kept.
+CREATE TABLE IF NOT EXISTS email_otp_codes (
+  email TEXT PRIMARY KEY,
   code_hash TEXT NOT NULL,
   expires_at BIGINT NOT NULL,   -- unix epoch milliseconds
   attempts INTEGER NOT NULL DEFAULT 0,

@@ -34,12 +34,12 @@ pnpm dev
 
 Open http://localhost:3000 for the app and http://localhost:3001 for the admin back-office.
 
-- **Login code:** any valid Nigerian phone number works; the dev OTP is always `123456` (also shown on the verify screen in dev).
+- **Login code:** any valid email address works; the dev code is always `123456` (also shown on the verify screen in dev). New accounts also give a Nigerian phone number, which is shared with a worker only after they accept a booking.
 - **Demo accounts** (chips on the login page):
-  - Customer — Adaeze Obi `0802 222 0001`
-  - Worker — Emeka Okafor (plumber, Surulere) `0803 111 0001`
-  - Worker — Aisha Bello (tailor, Yaba) `0803 111 0003`
-- Any other number creates a new account. New workers go through onboarding (trade, area, rate, past-work photos) and ID verification; the dashboard has a **“Demo: approve me now”** button while the backend runs with `ALLOW_DEMO_APPROVE=true`.
+  - Customer — Adaeze Obi `ada@hustla.test`
+  - Worker — Emeka Okafor (plumber, Surulere) `emeka@hustla.test`
+  - Worker — Aisha Bello (tailor, Yaba) `aisha@hustla.test`
+- Any other email creates a new account. New workers go through onboarding (trade, area, rate, past-work photos) and ID verification; the dashboard has a **“Demo: approve me now”** button while the backend runs with `ALLOW_DEMO_APPROVE=true`.
 - **Admin login** (http://localhost:3001): `admin@hustla.ng` / `hustla-admin` (dev defaults, also shown on the login screen while `NEXT_PUBLIC_DEMO_HINT=1`).
 
 ### Mock mode
@@ -48,7 +48,7 @@ The frontend can also run with no backend at all: set `NEXT_PUBLIC_API_MODE=mock
 
 ## What is in v1
 
-- Phone + OTP signup/login, choosing Customer or Worker
+- Email + one-time code signup/login (phone number collected as contact info), choosing Customer or Worker
 - Worker onboarding: trade, service area, starting rate, past-work photos, profile photo
 - ID verification (result stored, never the raw ID number) with a Verified badge; only Verified workers appear in search
 - Nearby search by trade and area or GPS, sorted by nearest / top rated / available now, with map
@@ -78,7 +78,8 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
 
 ## Going to production
 
-- **Backend**: set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, `SMS_PROVIDER=termii` + `TERMII_API_KEY`, `PAYMENT_PROVIDER=paystack` + `PAYSTACK_SECRET_KEY`, `ID_VERIFY_PROVIDER=manual` (admin review), `ALLOW_DEMO_APPROVE=false`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters — the server refuses to start without them). Point `ADMIN_URL` at the deployed admin origin.
+- **Backend**: set `NODE_ENV=production`, a 32+ char `JWT_SECRET`, `EMAIL_PROVIDER=brevo` + `BREVO_API_KEY` + `EMAIL_FROM` (a verified sender in Brevo), `PAYMENT_PROVIDER=paystack` + `PAYSTACK_SECRET_KEY`, `ID_VERIFY_PROVIDER=manual` (admin review), `ALLOW_DEMO_APPROVE=false`, and real `ADMIN_EMAIL` / `ADMIN_PASSWORD` (≥ 8 characters — the server refuses to start without them). Point `ADMIN_URL` at the deployed admin origin.
+  - **Login emails (Brevo free tier)**: create a Brevo account, verify your sender email under *Senders, Domains & Dedicated IPs*, create an API key under *SMTP & API → API keys*, then set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and optionally `EMAIL_FROM_NAME`. The free plan sends 300 emails/day.
   - **Paystack**: in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` so charges are confirmed server-side even if the customer closes the browser (the app's `/payments/callback` page also verifies on return).
   - **Database (Supabase free tier)**: set `DATABASE_URL` to the Supabase connection string (URI) and run `pnpm db:setup` once — it applies the idempotent PostgreSQL schema in `backend/db/schema.sql` (the API also applies it on startup). Without `DATABASE_URL` the API falls back to a local SQLite file.
   - **Uploads (Supabase Storage free tier)**: set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`; `pnpm db:setup` creates the `hustla-public` and `hustla-private` buckets if missing.

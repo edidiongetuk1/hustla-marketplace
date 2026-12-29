@@ -1,7 +1,7 @@
 import { findArea, nearestArea } from "@/lib/areas";
 import { ApiError } from "@/lib/api/error";
 import { getAuthToken } from "@/lib/api/http";
-import { isValidNgPhone, normalizePhone, todayIso } from "@/lib/format";
+import { isValidEmail, isValidNgPhone, normalizeEmail, normalizePhone, todayIso } from "@/lib/format";
 import { getTrade } from "@/lib/trades";
 import type {
   AcceptBookingPayload,
@@ -260,25 +260,25 @@ export const mockApi: HustlaApi = {
   },
 
   auth: {
-    async requestOtp(phone: string): Promise<OtpRequestResult> {
+    async requestOtp(email: string): Promise<OtpRequestResult> {
       await delay(500);
-      if (!isValidNgPhone(phone)) {
-        fail("Enter a valid Nigerian phone number, e.g. 0803 123 4567.");
+      if (!isValidEmail(email)) {
+        fail("Enter a valid email address, e.g. name@example.com.");
       }
       return { sent: true, devCode: OTP_CODE, expiresInSeconds: 300 };
     },
 
-    async verifyOtp(phone: string, code: string): Promise<OtpVerifyResult> {
+    async verifyOtp(email: string, code: string): Promise<OtpVerifyResult> {
       await delay(500);
-      if (!isValidNgPhone(phone)) {
-        fail("Enter a valid Nigerian phone number, e.g. 0803 123 4567.");
+      if (!isValidEmail(email)) {
+        fail("Enter a valid email address, e.g. name@example.com.");
       }
       if (code.trim() !== OTP_CODE) {
-        fail("That code is incorrect. Check your messages and try again.", "INVALID_OTP");
+        fail("That code is incorrect. Check your email and try again.", "INVALID_OTP");
       }
       const db = getDb();
-      const normalized = normalizePhone(phone);
-      const user = db.users.find((u) => u.phone === normalized);
+      const normalized = normalizeEmail(email);
+      const user = db.users.find((u) => u.email === normalized);
       if (user) {
         return { status: "AUTHENTICATED", token: `mock_${user.id}`, user };
       }
@@ -291,20 +291,32 @@ export const mockApi: HustlaApi = {
       if (!payload.signupToken.startsWith("signup:")) {
         fail("Your sign-up session expired. Request a new code.", "SIGNUP_EXPIRED", 400);
       }
-      const phone = payload.signupToken.slice("signup:".length);
+      const email = payload.signupToken.slice("signup:".length);
       const name = payload.name?.trim() ?? "";
       if (name.length < 2) fail("Please enter your full name.");
       if (payload.role !== "CUSTOMER" && payload.role !== "WORKER") {
         fail("Choose whether you want to hire or find work.");
       }
-      const existing = db.users.find((u) => u.phone === phone);
+      if (!isValidNgPhone(payload.phone ?? "")) {
+        fail("Enter a valid Nigerian phone number, e.g. 0803 123 4567.");
+      }
+      const phone = normalizePhone(payload.phone);
+      const existing = db.users.find((u) => u.email === email);
       if (existing) {
         return { token: `mock_${existing.id}`, user: existing };
+      }
+      if (db.users.some((u) => u.phone === phone)) {
+        fail(
+          "That phone number is already linked to another account. Use a different number or log in with your email.",
+          "PHONE_IN_USE",
+          409
+        );
       }
       const seq = db.seq++;
       const user: User = {
         id: `u_${seq}`,
         name,
+        email,
         phone,
         role: payload.role,
         createdAt: nowIso(),

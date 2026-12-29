@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type SmsProviderName = "console" | "termii";
+export type EmailProviderName = "console" | "brevo";
 export type IdVerificationProviderName = "manual" | "auto";
 export type PaymentProviderName = "mock" | "paystack";
 export type StorageProviderName = "local" | "supabase";
@@ -29,14 +29,17 @@ export interface Config {
     privateBucket: string;
   };
   otp: {
-    provider: SmsProviderName;
     devCode: string;
     expiresInSeconds: number;
     resendCooldownSeconds: number;
     maxAttempts: number;
-    termiiApiKey: string;
-    termiiSenderId: string;
-    termiiBaseUrl: string;
+  };
+  email: {
+    provider: EmailProviderName;
+    brevoApiKey: string;
+    brevoBaseUrl: string;
+    fromEmail: string;
+    fromName: string;
   };
   idVerification: {
     provider: IdVerificationProviderName;
@@ -98,10 +101,16 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     throw new Error("JWT_SECRET must be set to a random string of at least 32 characters in production.");
   }
 
-  const smsProvider = overrides.otp?.provider ?? (env("SMS_PROVIDER") === "termii" ? "termii" : "console");
-  const termiiApiKey = env("TERMII_API_KEY") ?? "";
-  if (smsProvider === "termii" && !termiiApiKey) {
-    throw new Error("TERMII_API_KEY is required when SMS_PROVIDER=termii.");
+  const email: Config["email"] = {
+    provider: overrides.email?.provider ?? (env("EMAIL_PROVIDER") === "brevo" ? "brevo" : "console"),
+    brevoApiKey: env("BREVO_API_KEY") ?? "",
+    brevoBaseUrl: stripTrailingSlash(env("BREVO_BASE_URL") ?? "https://api.brevo.com"),
+    fromEmail: env("EMAIL_FROM") ?? "",
+    fromName: env("EMAIL_FROM_NAME") ?? "Hustla",
+    ...overrides.email,
+  };
+  if (email.provider === "brevo" && (!email.brevoApiKey || !email.fromEmail)) {
+    throw new Error("BREVO_API_KEY and EMAIL_FROM are required when EMAIL_PROVIDER=brevo.");
   }
 
   const devCodeRaw = env("OTP_DEV_CODE");
@@ -168,16 +177,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     maxUploadBytes: Math.round((overrides.maxUploadBytes ?? intEnv("MAX_UPLOAD_MB", 3) * 1024 * 1024)),
     storage,
     otp: {
-      provider: smsProvider,
       devCode,
       expiresInSeconds: intEnv("OTP_EXPIRES_SECONDS", 300),
       resendCooldownSeconds: intEnv("OTP_RESEND_COOLDOWN_SECONDS", 30),
       maxAttempts: intEnv("OTP_MAX_ATTEMPTS", 5),
-      termiiApiKey,
-      termiiSenderId: env("TERMII_SENDER_ID") ?? "Hustla",
-      termiiBaseUrl: stripTrailingSlash(env("TERMII_BASE_URL") ?? "https://api.ng.termii.com"),
       ...overrides.otp,
     },
+    email,
     idVerification: {
       provider: idProvider,
     },

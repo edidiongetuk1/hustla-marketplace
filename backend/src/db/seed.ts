@@ -333,10 +333,10 @@ export async function seedIfEmpty(db: Db): Promise<boolean> {
   if (row && row.count > 0) return false;
 
   await db.transaction(async (tx) => {
-    const insertUser = "INSERT INTO users (id, name, phone, role, created_at) VALUES (?, ?, ?, ?, ?)";
-    await tx.run(insertUser, ["u_ada", "Adaeze Obi", "+2348022220001", "CUSTOMER", "2026-12-01T09:00:00.000Z"]);
-    await tx.run(insertUser, ["u_w1", "Emeka Okafor", "+2348031110001", "WORKER", "2026-08-12T09:00:00.000Z"]);
-    await tx.run(insertUser, ["u_w3", "Aisha Bello", "+2348031110003", "WORKER", "2026-06-21T09:00:00.000Z"]);
+    const insertUser = "INSERT INTO users (id, name, email, phone, role, created_at) VALUES (?, ?, ?, ?, ?, ?)";
+    await tx.run(insertUser, ["u_ada", "Adaeze Obi", "ada@hustla.test", "+2348022220001", "CUSTOMER", "2026-12-01T09:00:00.000Z"]);
+    await tx.run(insertUser, ["u_w1", "Emeka Okafor", "emeka@hustla.test", "+2348031110001", "WORKER", "2026-08-12T09:00:00.000Z"]);
+    await tx.run(insertUser, ["u_w3", "Aisha Bello", "aisha@hustla.test", "+2348031110003", "WORKER", "2026-06-21T09:00:00.000Z"]);
 
     const insertWorker = `INSERT INTO workers (
         id, user_id, name, trade_id, bio, area, lat, lng, rate_from, available, photo_url, avatar_color,

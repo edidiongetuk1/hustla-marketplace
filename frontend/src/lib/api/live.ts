@@ -41,17 +41,17 @@ export const liveApi: HustlaApi = {
     },
   },
   auth: {
-    requestOtp(phone: string) {
+    requestOtp(email: string) {
       return http<OtpRequestResult>("/auth/otp/request", {
         method: "POST",
-        body: { phone },
+        body: { email },
         skipAuth: true,
       });
     },
-    verifyOtp(phone: string, code: string) {
+    verifyOtp(email: string, code: string) {
       return http<OtpVerifyResult>("/auth/otp/verify", {
         method: "POST",
-        body: { phone, code },
+        body: { email, code },
         skipAuth: true,
       });
     },

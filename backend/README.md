@@ -40,12 +40,14 @@ Copy `.env.example` to `.env` to override defaults. Everything works out of the 
 | `ADMIN_PASSWORD` | `hustla-admin` (dev only) | Back-office login password, at least 8 characters. Required in production |
 | `PUBLIC_URL` | `http://localhost:4000` | Base for uploaded image URLs |
 | `CORS_ORIGINS` | – | Extra comma-separated origins |
-| `SMS_PROVIDER` | `console` | `console` (logs to stdout) or `termii` |
-| `OTP_DEV_CODE` | `123456` (dev only) | Fixed code accepted for any phone; forbidden in production |
+| `EMAIL_PROVIDER` | `console` | `console` (logs to stdout) or `brevo` (Brevo transactional email) |
+| `OTP_DEV_CODE` | `123456` (dev only) | Fixed code accepted for any email; forbidden in production |
 | `OTP_EXPIRES_SECONDS` | `300` | |
 | `OTP_RESEND_COOLDOWN_SECONDS` | `30` | |
 | `OTP_MAX_ATTEMPTS` | `5` | |
-| `TERMII_API_KEY` / `TERMII_SENDER_ID` / `TERMII_BASE_URL` | – / `Hustla` / `https://api.ng.termii.com` | Required when `SMS_PROVIDER=termii` |
+| `BREVO_API_KEY` | – | Brevo API key. Required when `EMAIL_PROVIDER=brevo` |
+| `EMAIL_FROM` / `EMAIL_FROM_NAME` | – / `Hustla` | Sender address (must be a verified sender in Brevo) / display name. `EMAIL_FROM` is required when `EMAIL_PROVIDER=brevo` |
+| `BREVO_BASE_URL` | `https://api.brevo.com` | Override only for testing/proxies |
 | `ID_VERIFY_PROVIDER` | `manual` | `manual` → PENDING for admin review; `auto` → instant regex check of the ID format |
 | `ALLOW_DEMO_APPROVE` | `true` in dev | Enables `POST /api/workers/me/demo-approve` for demos; default off in production |
 | `PAYMENT_PROVIDER` | `mock` | `mock` (hosted mock checkout page in the app) or `paystack` |
@@ -63,15 +65,18 @@ Copy `.env.example` to `.env` to override defaults. Everything works out of the 
 All responses are JSON. Errors look like `{ "error": { "code": "INVALID_STATE", "message": "..." } }`. Auth is `Authorization: Bearer <token>`.
 
 ### Health
-- `GET /api/health` → `{ ok, service, time, providers: { sms, idVerification, payments, storage, database }, demoApprove }`
+- `GET /api/health` → `{ ok, service, time, providers: { email, idVerification, payments, storage, database }, demoApprove }`
 
 ### Waitlist
 - `POST /api/waitlist` `{ name, phone, role?, area?, tradeId? }` → `{ ok: true, position }` (idempotent per phone)
 
 ### Auth (`/api/auth`)
-- `POST /otp/request` `{ phone }` → `{ sent, devCode?, expiresInSeconds }`
-- `POST /otp/verify` `{ phone, code }` → `{ status: "AUTHENTICATED", token, user }` or `{ status: "NEEDS_PROFILE", signupToken }`
-- `POST /signup/complete` `{ signupToken, name, role }` → `{ token, user }` (workers also get an empty worker shell)
+
+Login is by email + 6-digit code. The phone number is collected once at sign-up as contact info (stored on the user, copied onto bookings, and shown to the worker only after they accept).
+
+- `POST /otp/request` `{ email }` → `{ sent, devCode?, expiresInSeconds }` (emails the code; throttled per email)
+- `POST /otp/verify` `{ email, code }` → `{ status: "AUTHENTICATED", token, user }` or `{ status: "NEEDS_PROFILE", signupToken }`
+- `POST /signup/complete` `{ signupToken, name, phone, role }` → `{ token, user }` (workers also get an empty worker shell; `409 PHONE_IN_USE` if the phone already belongs to another account)
 - `GET /me` → `{ user, workerProfile }`
 - `PATCH /api/me` `{ name }` → updated user
 
@@ -131,7 +136,7 @@ Back-office endpoints used by the separate admin app (`../admin`). `POST /login`
 ## Providers
 
 Swappable via env — each lives in `src/providers/`:
-- **SMS**: `ConsoleSmsProvider` (dev), `TermiiSmsProvider` (production)
+- **Email**: `ConsoleEmailProvider` (dev), `BrevoEmailProvider` (production, Brevo transactional email API)
 - **ID verification**: `ManualReviewProvider` (pending admin review), `InstantCheckProvider` (format check)
 - **Payments**: `MockPaymentProvider` (dev), `PaystackPaymentProvider` (production)
 - **Storage**: `LocalStorage` (dev disk) or `SupabaseStorage` (Supabase Storage REST API; public + private buckets)
@@ -147,7 +152,7 @@ Swappable via env — each lives in `src/providers/`:
 
 ## Demo data
 
-First start seeds 17 verified workers across trades/areas, one customer (Adaeze Obi `0802 222 0001`), two worker logins (Emeka Okafor `0803 111 0001`, Aisha Bello `0803 111 0003`), a handful of bookings in different states, and historical reviews. In dev any phone logs in with OTP `123456`.
+First start seeds 17 verified workers across trades/areas, one customer (Adaeze Obi `ada@hustla.test`, `0802 222 0001`), two worker logins (Emeka Okafor `emeka@hustla.test`, `0803 111 0001`; Aisha Bello `aisha@hustla.test`, `0803 111 0003`), a handful of bookings in different states, and historical reviews. In dev any email logs in with code `123456`.
 
 ## Layout
 
@@ -160,7 +165,7 @@ src/
   middleware/auth.ts  requireAuth (user), requireAdmin (admin JWT)
   routes/    auth, workers, bookings, payments, uploads, waitlist, admin
   services/  views (API shapes), access (authz helpers)
-  providers/ sms, id-verification, payments, storage
+  providers/ email, id-verification, payments, storage
   scripts/   smoke.ts, smoke-pg.ts, setup.ts, reset-db.ts
 db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is set)
 ```
@@ -173,5 +178,6 @@ db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is se
 - Database (Supabase free tier): create a project, copy the connection string (URI) into `DATABASE_URL` (use the **Session pooler** URI if your host is IPv4-only), and run `pnpm db:setup` once (or just start the API — it applies the idempotent schema on boot).
 - Storage (Supabase free tier): create a Storage-enabled project, set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, then run `pnpm db:setup` to create the public/private buckets (or let the first API start do it).
 - Hosting on Vercel (free tier): create a project from the repo with **Root Directory `backend`**. `vercel.json` builds with `pnpm build`, routes every request to `api/index.js` (the Express app booted once per warm instance), and bundles `db/schema.sql` so the schema apply still runs on boot. Keep the framework preset at **Other** (`"framework": null` in `vercel.json`): Vercel otherwise auto-detects the `express` dependency as its Express framework and compiles `src/*.ts` with its own TypeScript host, which breaks on pnpm's symlinked `@types/node`. `public/robots.txt` exists only so Vercel's static build has an output directory to collect; every request is still rewritten to the function by `vercel.json`, and the `Disallow: /` keeps crawlers off the API host. Serverless means read-only files, so `STORAGE_PROVIDER=supabase` is required; request bodies are capped at 4.5 MB, so keep `MAX_UPLOAD_MB` ≤ 3; and cold starts add a second or two to the first request after idle.
-- Keep every secret in `backend/.env` locally and in your host's env-var dashboard in production. Only `.env.example` placeholders belong in git; never put the service_role key or Paystack/Termii secrets in `NEXT_PUBLIC_*` variables.
+- Email login codes (Brevo free tier): create a Brevo account, verify your sender address under *Senders, Domains & Dedicated IPs*, create an API key under *SMTP & API → API keys*, then set `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM` (the verified sender) and optionally `EMAIL_FROM_NAME`. Free plan: 300 emails/day. Without it, `EMAIL_PROVIDER=console` only logs codes to the server output (fine for dev, not production).
+- Keep every secret in `backend/.env` locally and in your host's env-var dashboard in production. Only `.env.example` placeholders belong in git; never put the service_role key or Paystack/Brevo secrets in `NEXT_PUBLIC_*` variables.
 - Payments (Paystack): set `PAYMENT_PROVIDER=paystack` and `PAYSTACK_SECRET_KEY`, then in the Paystack dashboard set the Webhook URL to `https://<api-host>/api/payments/webhook` (test mode and live mode each have their own webhook setting and keys). The callback return URL comes from `FRONTEND_URL`, so set that to your deployed app origin.

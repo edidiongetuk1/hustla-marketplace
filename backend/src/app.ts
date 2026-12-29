@@ -6,9 +6,9 @@ import type { AppContext } from "./context.js";
 import { openDatabase } from "./db/connection.js";
 import { seedIfEmpty } from "./db/seed.js";
 import { ApiError } from "./lib/errors.js";
+import { createEmailProvider } from "./providers/email.js";
 import { createIdVerificationProvider } from "./providers/id-verification.js";
 import { createPaymentProvider } from "./providers/payments.js";
-import { createSmsProvider } from "./providers/sms.js";
 import { createStorage } from "./providers/storage.js";
 import { authRouter, meRouter } from "./routes/auth.js";
 import { adminRouter } from "./routes/admin.js";
@@ -31,7 +31,7 @@ export async function createContext(config: Config): Promise<AppContext> {
   return {
     config,
     db,
-    sms: createSmsProvider(config),
+    email: createEmailProvider(config),
     idVerification: createIdVerificationProvider(config),
     payments: createPaymentProvider(config),
     storage,
@@ -99,7 +99,7 @@ export async function createApp(config: Config = loadConfig()): Promise<HustlaAp
       service: "hustla-api",
       time: new Date().toISOString(),
       providers: {
-        sms: ctx.sms.name,
+        email: ctx.email.name,
         idVerification: ctx.idVerification.name,
         payments: ctx.payments.name,
         storage: ctx.storage.name,
