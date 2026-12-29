@@ -48,10 +48,10 @@ The frontend can also run with no backend at all: set `NEXT_PUBLIC_API_MODE=mock
 
 ## What is in v1
 
-- Email + one-time code signup/login (phone number collected as contact info), choosing Customer or Worker
-- Worker onboarding: trade, service area, starting rate, past-work photos, profile photo
+- Email + one-time code login and sign-up on one page with a Log in / Sign up toggle (phone number collected as contact info), choosing Customer or Worker
+- Worker onboarding: trade (plumber, electrician, tailor, mechanic, carpenter, painter, cleaner, AC technician, generator repair, tiler, hairdresser, barber, or Others), service area, starting rate, past-work photos, profile photo
 - ID verification (result stored, never the raw ID number) with a Verified badge; only Verified workers appear in search
-- Nearby search by trade and area or GPS, sorted by nearest / top rated / available now, with map
+- Nigeria-wide nearby search by trade and area or GPS — every state plus the FCT, with state capitals and major cities (typing a state name resolves to its main city); your last location is remembered. Sorted by nearest / top rated / available now, with map
 - Booking lifecycle: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → RATED`, plus `DECLINED`, `CANCELLED`, `DISPUTED`
 - Pay on completion via Paystack with automatic 10% commission / 90% worker payout
 - Two-sided ratings only after a paid booking

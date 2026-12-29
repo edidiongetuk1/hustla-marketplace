@@ -1,4 +1,4 @@
-import { Droplets, Grid3x3, Hammer, Paintbrush, PlugZap, Scissors, Sparkles, Wind, Wrench, Zap, type LucideIcon } from "lucide-react";
+import { Droplets, Ellipsis, Grid3x3, Hammer, Paintbrush, PlugZap, Scissors, Sparkles, SprayCan, Wind, Wrench, Zap, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/format";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -12,6 +12,9 @@ const ICONS: Record<string, LucideIcon> = {
   ac: Wind,
   generator: PlugZap,
   tiler: Grid3x3,
+  hairdresser: Scissors,
+  barber: SprayCan,
+  other: Ellipsis,
 };
 
 export function TradeIcon({ icon, className }: { icon: string; className?: string }) {

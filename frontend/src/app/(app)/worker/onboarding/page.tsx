@@ -234,6 +234,12 @@ export default function WorkerOnboardingPage() {
                     {errors.trade}
                   </p>
                 )}
+                {!errors.trade && tradeId === "other" && (
+                  <p className="mt-1.5 text-xs text-muted">
+                    No problem — describe what you do in &ldquo;About your work&rdquo; below so customers know what
+                    to book you for.
+                  </p>
+                )}
               </div>
 
               <Field
@@ -339,7 +345,7 @@ export default function WorkerOnboardingPage() {
 
               <div className="flex items-start gap-2 rounded-xl border-2 border-dashed border-ink/30 bg-paper px-3.5 py-3 text-xs text-ink/70">
                 <Clock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.5} />
-                <span>Verification usually takes a few hours. You&apos;ll get an SMS as soon as you&apos;re approved.</span>
+                <span>Verification usually takes a few hours. You&apos;ll be notified as soon as you&apos;re approved.</span>
               </div>
 
               <Button variant="ghost" fullWidth onClick={handleSkipVerification}>

@@ -74,7 +74,7 @@ export async function computeJobsCompleted(db: Db, worker: WorkerRow): Promise<n
 }
 
 function cityOf(areaName: string): string {
-  return findArea(areaName)?.city ?? "Lagos";
+  return findArea(areaName)?.city ?? "Nigeria";
 }
 
 function distanceTo(worker: WorkerRow, lat: number, lng: number): number {

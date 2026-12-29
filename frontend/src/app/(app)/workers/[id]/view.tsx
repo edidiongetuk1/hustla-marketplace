@@ -98,10 +98,11 @@ export function WorkerProfileView({ id }: { id: string }) {
   }
 
   const firstName = worker.name.split(" ")[0];
+  const place = worker.city && worker.city !== worker.area ? `${worker.area}, ${worker.city}` : worker.area;
 
   return (
     <div>
-      <TopBar title={worker.tradeName} subtitle={`${worker.area}, ${worker.city}`} />
+      <TopBar title={worker.tradeName} subtitle={place} />
 
       <div className="space-y-4 px-4 pt-4">
         {/* HERO */}
@@ -154,7 +155,9 @@ export function WorkerProfileView({ id }: { id: string }) {
                 <MapPin className="h-4 w-4" strokeWidth={2.6} />
                 {worker.area}
               </div>
-              <div className="mt-1 text-[10px] font-bold uppercase tracking-wide text-muted">{worker.city}</div>
+              <div className="mt-1 text-[10px] font-bold uppercase tracking-wide text-muted">
+                {worker.city === worker.area ? "Nigeria" : worker.city}
+              </div>
             </div>
           </div>
         </Card>

@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BadgeCheck, CalendarCheck, LocateFixed, Search, ShieldCheck } from "lucide-react";
+import { BadgeCheck, CalendarCheck, LocateFixed, MapPin, Search, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/brand";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useToast } from "@/components/providers/toast-provider";
@@ -11,9 +11,41 @@ import { TradeTile } from "@/components/trade-icon";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { AREAS, findArea, nearestArea } from "@/lib/areas";
+import { AREAS, areaLabel, findArea, nearestArea } from "@/lib/areas";
 import { cn } from "@/lib/format";
 import { TRADES } from "@/lib/trades";
+
+const LOCATION_KEY = "hustla_location_v1";
+
+interface SavedLocation {
+  area: string;
+  lat?: number;
+  lng?: number;
+}
+
+function readSavedLocation(): SavedLocation | null {
+  try {
+    const raw = window.localStorage.getItem(LOCATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLocation>;
+    if (typeof parsed.area !== "string" || !parsed.area.trim()) return null;
+    return {
+      area: parsed.area,
+      lat: typeof parsed.lat === "number" ? parsed.lat : undefined,
+      lng: typeof parsed.lng === "number" ? parsed.lng : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveLocation(next: SavedLocation) {
+  try {
+    window.localStorage.setItem(LOCATION_KEY, JSON.stringify(next));
+  } catch {
+    // Storage can be unavailable (private mode); location just won't be remembered.
+  }
+}
 
 export default function SearchPage() {
   const router = useRouter();
@@ -25,6 +57,19 @@ export default function SearchPage() {
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const saved = readSavedLocation();
+    if (!saved) return;
+    // Deferred so the first client render matches the server HTML before restoring.
+    const timer = window.setTimeout(() => {
+      setArea(saved.area);
+      if (saved.lat !== undefined && saved.lng !== undefined) {
+        setGeo({ lat: saved.lat, lng: saved.lng, label: saved.area });
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const handleGps = () => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
       toast("Location isn't available on this device. Type your area instead.", "error");
@@ -33,11 +78,13 @@ export default function SearchPage() {
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const label = nearestArea(pos.coords.latitude, pos.coords.longitude).name;
-        setGeo({ lat: pos.coords.latitude, lng: pos.coords.longitude, label });
+        const { latitude, longitude } = pos.coords;
+        const label = nearestArea(latitude, longitude).name;
+        setGeo({ lat: latitude, lng: longitude, label });
         setArea(label);
         setError(null);
         setLocating(false);
+        saveLocation({ area: label, lat: latitude, lng: longitude });
         toast(`Location found — near ${label}`, "success");
       },
       () => {
@@ -62,6 +109,7 @@ export default function SearchPage() {
       params.set("lat", String(geo.lat));
       params.set("lng", String(geo.lng));
       params.set("area", geo.label);
+      saveLocation({ area: geo.label, lat: geo.lat, lng: geo.lng });
     } else {
       if (!typed) {
         setError("Enter your area or tap Use GPS.");
@@ -71,12 +119,16 @@ export default function SearchPage() {
         setError("We couldn't find that area. Pick one from the suggestions or use your location.");
         return;
       }
+      saveLocation({ area: typed });
       params.set("area", typed);
     }
     router.push(`/search/results?${params.toString()}`);
   };
 
   const firstName = user?.name.split(" ")[0] ?? "there";
+  const typed = area.trim();
+  const usingGps = geo !== null && typed === geo.label;
+  const resolved = usingGps && geo ? findArea(geo.label) : typed ? findArea(typed) : null;
 
   return (
     <div>
@@ -146,7 +198,7 @@ export default function SearchPage() {
                   setArea(e.target.value);
                   setGeo(null);
                 }}
-                placeholder="e.g. Surulere"
+                placeholder="e.g. Calabar"
                 list="search-area-list"
                 aria-label="Your area"
                 className="flex-1"
@@ -168,11 +220,16 @@ export default function SearchPage() {
                 </option>
               ))}
             </datalist>
-            {geo && area.trim() === geo.label && (
+            {usingGps && geo ? (
               <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-zest px-2.5 py-1 text-xs font-bold">
-                <LocateFixed className="h-3.5 w-3.5" strokeWidth={2.6} /> Using your current location
+                <LocateFixed className="h-3.5 w-3.5" strokeWidth={2.6} /> Using your location
+                {resolved ? ` · ${areaLabel(resolved)}` : ""}
               </p>
-            )}
+            ) : resolved ? (
+              <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-card px-2.5 py-1 text-xs font-bold">
+                <MapPin className="h-3.5 w-3.5" strokeWidth={2.6} /> {areaLabel(resolved)}
+              </p>
+            ) : null}
           </div>
 
           {error && (

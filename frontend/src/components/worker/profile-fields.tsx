@@ -128,7 +128,7 @@ export function AreaPicker({
             onChange(e.target.value);
             onGeoChange(null);
           }}
-          placeholder="e.g. Surulere"
+          placeholder="e.g. Calabar"
           list={datalistId}
           className="flex-1"
           invalid={!!error}

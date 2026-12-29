@@ -80,8 +80,8 @@ export interface MockDB {
   seq: number;
 }
 
-const DB_KEY = "hustla_mock_db_v3";
-const DB_VERSION = 3;
+const DB_KEY = "hustla_mock_db_v4";
+const DB_VERSION = 4;
 
 const REVIEWER_NAMES = [
   "Chiamaka A.",
@@ -380,10 +380,108 @@ const WORKER_SEEDS: WorkerSeed[] = [
     portfolio: ["Tap replacement", "Pipe leak repair", "Sink installation"],
     reviewRatings: [],
   },
+  {
+    id: "w18",
+    name: "Ekaette Effiong",
+    tradeId: "hairdresser",
+    area: "Calabar",
+    rateFrom: 4000,
+    available: true,
+    jobsCompletedBase: 34,
+    memberSince: "2026-07-11",
+    avatarColor: "#fda4af",
+    bio: "Hairdresser in Calabar. Braids, cornrows, weaves, wig installs and hair treatment at home or in my salon.",
+    portfolio: ["Box braids", "Wig install and styling", "Cornrows with extensions"],
+    reviewRatings: [5, 5, 5, 4, 5, 5, 5, 5, 4, 5, 5],
+  },
+  {
+    id: "w19",
+    name: "Yakubu Sani",
+    tradeId: "barber",
+    area: "Kano",
+    rateFrom: 2500,
+    available: true,
+    jobsCompletedBase: 46,
+    memberSince: "2026-06-14",
+    avatarColor: "#93c5fd",
+    bio: "Barber in Kano. Clean fades, beard trims, kids' cuts and home or office calls.",
+    portfolio: ["Skin fade", "Beard shaping", "Kids' haircut"],
+    reviewRatings: [5, 4, 5, 5, 5, 4, 5, 5, 5, 4, 5, 5],
+  },
+  {
+    id: "w20",
+    name: "Samuel Adeyemi",
+    tradeId: "electrician",
+    area: "Ibadan",
+    rateFrom: 9000,
+    available: true,
+    jobsCompletedBase: 29,
+    memberSince: "2026-08-01",
+    avatarColor: "#ffd23f",
+    bio: "Electrician in Ibadan. House wiring, socket repairs, change-over switches and solar inverter setups.",
+    portfolio: ["Solar inverter setup", "House wiring", "Socket and switch repairs"],
+    reviewRatings: [5, 5, 4, 5, 5, 5, 4, 5, 5],
+  },
+  {
+    id: "w21",
+    name: "Chukwudi Eze",
+    tradeId: "plumber",
+    area: "Port Harcourt",
+    rateFrom: 8500,
+    available: true,
+    jobsCompletedBase: 31,
+    memberSince: "2026-07-25",
+    avatarColor: "#7dd3fc",
+    bio: "Plumber in Port Harcourt. Borehole pumps, water tanks, leak repairs and bathroom fittings.",
+    portfolio: ["Borehole pump install", "Water tank plumbing", "Bathroom fitting"],
+    reviewRatings: [5, 5, 4, 5, 4, 5, 5, 5, 4, 5],
+  },
+  {
+    id: "w22",
+    name: "Fatima Abdullahi",
+    tradeId: "tailor",
+    area: "Abuja",
+    rateFrom: 6000,
+    available: true,
+    jobsCompletedBase: 22,
+    memberSince: "2026-08-17",
+    avatarColor: "#ff8fd8",
+    bio: "Tailor in Abuja. Traditional wear, office outfits, bridal and quick alterations.",
+    portfolio: ["Native agbada", "Office wear set", "Bridal outfit"],
+    reviewRatings: [5, 5, 5, 4, 5, 5, 5, 4, 5],
+  },
+  {
+    id: "w23",
+    name: "Emmanuel Effiong",
+    tradeId: "other",
+    area: "Calabar",
+    rateFrom: 7000,
+    available: true,
+    jobsCompletedBase: 18,
+    memberSince: "2026-09-05",
+    avatarColor: "#c8f560",
+    bio: "Welder and metal fabricator in Calabar. Gates, burglary bars, railings and repairs — plus general handyman jobs.",
+    portfolio: ["Security gate", "Window burglary bars", "Stair railing"],
+    reviewRatings: [5, 5, 4, 5, 5, 4, 5, 5],
+  },
+  {
+    id: "w24",
+    name: "Grace Nwosu",
+    tradeId: "hairdresser",
+    area: "Enugu",
+    rateFrom: 3500,
+    available: true,
+    jobsCompletedBase: 12,
+    memberSince: "2026-10-08",
+    avatarColor: "#fda4af",
+    bio: "Hairdresser in Enugu. Natural hair styling, braids, silk press and children's hair.",
+    portfolio: ["Natural hair styling", "Silk press", "Kids' braids"],
+    reviewRatings: [5, 4, 5, 5, 4, 5],
+  },
 ];
 
 function resolveArea(name: string): AreaEntry {
-  return findArea(name) ?? { name, city: "Lagos", lat: 6.55, lng: 3.37 };
+  return findArea(name) ?? { name, city: "Nigeria", lat: 9.0765, lng: 7.4796 };
 }
 
 function isoDaysFromNow(days: number, hour = 10): string {

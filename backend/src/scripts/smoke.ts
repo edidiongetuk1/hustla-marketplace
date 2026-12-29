@@ -273,6 +273,34 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   expectError(await api("GET", "/api/workers/search?tradeId=plumber&area=Atlantis"), 404, "AREA_NOT_FOUND");
   expectError(await api("GET", "/api/workers/search?tradeId=plumber"), 400, "VALIDATION");
 
+  // Nationwide: a state name resolves to its main city, and the newer trades
+  // (hairdresser, barber, Others) are searchable outside Lagos.
+  const crossRiver = await api("GET", "/api/workers/search?tradeId=hairdresser&area=Cross%20River");
+  assert.equal(crossRiver.status, 200);
+  assert.deepEqual(crossRiver.body.center, { lat: 4.9757, lng: 8.3417, label: "Calabar" });
+  assert.equal(crossRiver.body.workers[0].name, "Ekaette Effiong");
+  assert.equal(crossRiver.body.workers[0].city, "Cross River");
+
+  const calabarOther = await api("GET", "/api/workers/search?tradeId=other&area=Calabar");
+  assert.equal(calabarOther.status, 200);
+  assert.equal(calabarOther.body.workers[0].name, "Emmanuel Effiong");
+  assert.equal(calabarOther.body.workers[0].tradeName, "Others");
+
+  const kanoBarber = await api("GET", "/api/workers/search?tradeId=barber&area=Kano");
+  assert.equal(kanoBarber.status, 200);
+  assert.equal(kanoBarber.body.center.label, "Kano");
+  assert.equal(kanoBarber.body.workers[0].name, "Yakubu Sani");
+
+  const phPlumber = await api("GET", "/api/workers/search?tradeId=plumber&area=Port%20Harcourt");
+  assert.equal(phPlumber.status, 200);
+  assert.equal(phPlumber.body.center.label, "Port Harcourt");
+  assert.ok(phPlumber.body.workers.some((w: any) => w.name === "Chukwudi Eze" && w.city === "Rivers"));
+
+  const abujaTailor = await api("GET", "/api/workers/search?tradeId=tailor&area=FCT");
+  assert.equal(abujaTailor.status, 200);
+  assert.equal(abujaTailor.body.center.label, "Abuja");
+  assert.ok(abujaTailor.body.workers.some((w: any) => w.name === "Fatima Abdullahi" && w.city === "FCT"));
+
   const profile = await api("GET", "/api/workers/w1");
   assert.equal(profile.status, 200);
   assert.equal(profile.body.name, "Emeka Okafor");

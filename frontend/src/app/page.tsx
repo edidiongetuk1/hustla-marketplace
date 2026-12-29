@@ -239,7 +239,7 @@ export default function LandingPage() {
                   </span>
                 </div>
                 <div className="mt-1 flex items-center gap-1 text-xs font-semibold text-muted">
-                  <MapPin className="h-3.5 w-3.5" strokeWidth={2.6} /> Yaba, Lagos
+                  <MapPin className="h-3.5 w-3.5" strokeWidth={2.6} /> Calabar, Cross River
                 </div>
 
                 <div className="mt-4 space-y-3">
@@ -511,7 +511,7 @@ export default function LandingPage() {
               your area.
             </h2>
             <p className="mt-4 max-w-md text-lg text-ink/70">
-              We&apos;re starting in one area with hand-picked, verified workers. Join the
+              We&apos;re rolling out across Nigeria with hand-picked, verified workers. Join the
               waitlist and we&apos;ll text you the moment Hustla goes live near you.
             </p>
             <ul className="mt-6 space-y-2.5 text-sm font-semibold">
@@ -618,13 +618,15 @@ export default function LandingPage() {
                     id="wl-area"
                     value={area}
                     onChange={(e) => setArea(e.target.value)}
-                    placeholder="e.g. Surulere, Lagos"
+                    placeholder="e.g. Calabar, Cross River"
                     list="wl-area-list"
                   />
                 </Field>
                 <datalist id="wl-area-list">
                   {AREAS.map((a) => (
-                    <option key={`${a.city}-${a.name}`} value={a.name} />
+                    <option key={`${a.city}-${a.name}`} value={a.name}>
+                      {a.city}
+                    </option>
                   ))}
                 </datalist>
 
@@ -668,7 +670,7 @@ export default function LandingPage() {
           </div>
         </div>
         <div className="mx-auto mt-8 flex max-w-6xl flex-col gap-2 border-t-2 border-ink/10 px-4 pt-5 text-xs text-muted sm:flex-row sm:justify-between sm:px-6">
-          <span>© 2026 Hustla. Lagos, Nigeria.</span>
+          <span>© 2026 Hustla. Nigeria.</span>
           <span className="inline-flex items-center gap-1.5">
             <ThumbsUp className="h-3.5 w-3.5" strokeWidth={2.6} /> Built for Nigerian workers and households.
           </span>

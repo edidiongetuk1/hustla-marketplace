@@ -85,7 +85,7 @@ function requireWorker(db: MockDB): { user: User; worker: MockWorker } {
 }
 
 function cityOf(areaName: string): string {
-  return findArea(areaName)?.city ?? "Lagos";
+  return findArea(areaName)?.city ?? "Nigeria";
 }
 
 function toSummary(db: MockDB, worker: MockWorker, center?: { lat: number; lng: number }): WorkerSummary {

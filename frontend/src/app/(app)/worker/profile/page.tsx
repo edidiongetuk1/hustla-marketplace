@@ -145,6 +145,11 @@ function ProfileEditForm({ profile, userName }: { profile: WorkerMe; userName: s
                 {errors.trade}
               </p>
             )}
+            {!errors.trade && tradeId === "other" && (
+              <p className="mt-1.5 text-xs text-muted">
+                No problem — describe what you do in your bio below so customers know what to book you for.
+              </p>
+            )}
           </div>
 
           <Field

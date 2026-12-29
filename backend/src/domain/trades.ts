@@ -14,6 +14,9 @@ export const TRADES: Trade[] = [
   { id: "ac-technician", name: "AC Technician" },
   { id: "generator-repair", name: "Generator Repair" },
   { id: "tiler", name: "Tiler" },
+  { id: "hairdresser", name: "Hairdresser" },
+  { id: "barber", name: "Barber" },
+  { id: "other", name: "Others" },
 ];
 
 export function getTrade(id: string | null | undefined): Trade | undefined {

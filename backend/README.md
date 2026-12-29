@@ -81,7 +81,7 @@ Login is by email + 6-digit code. The phone number is collected once at sign-up 
 - `PATCH /api/me` `{ name }` → updated user
 
 ### Workers (`/api/workers`)
-- `GET /search?tradeId=&area=` or `?tradeId=&lat=&lng=` → `{ workers: WorkerSummary[], center }` — Verified + onboarded only, sorted by `sort=nearest|rating|available`
+- `GET /search?tradeId=&area=` or `?tradeId=&lat=&lng=` → `{ workers: WorkerSummary[], center }` — Verified + onboarded only, sorted by `sort=nearest|rating|available`. Covers Nigeria nationwide: `area` accepts a city, neighbourhood or state name (e.g. `Calabar`, `Cross River`, `Port Harcourt`, `FCT` resolves to the state's main city)
 - `GET /me` → worker profile + stats (worker token)
 - `PUT /me` → save onboarding (trade, bio, area, rateFrom, portfolio, photoUrl)
 - `PATCH /me/availability` `{ available }`
@@ -152,7 +152,7 @@ Swappable via env — each lives in `src/providers/`:
 
 ## Demo data
 
-First start seeds 17 verified workers across trades/areas, one customer (Adaeze Obi `ada@hustla.test`, `0802 222 0001`), two worker logins (Emeka Okafor `emeka@hustla.test`, `0803 111 0001`; Aisha Bello `aisha@hustla.test`, `0803 111 0003`), a handful of bookings in different states, and historical reviews. In dev any email logs in with code `123456`.
+First start seeds 24 verified workers across trades (including hairdresser, barber and Others) and Nigerian cities (Lagos, Abuja, Port Harcourt, Ibadan, Kano, Calabar, Enugu), one customer (Adaeze Obi `ada@hustla.test`, `0802 222 0001`), two worker logins (Emeka Okafor `emeka@hustla.test`, `0803 111 0001`; Aisha Bello `aisha@hustla.test`, `0803 111 0003`), a handful of bookings in different states, and historical reviews. In dev any email logs in with code `123456`.
 
 ## Layout
 

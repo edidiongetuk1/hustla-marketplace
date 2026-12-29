@@ -12,9 +12,15 @@ import { Field, Input } from "@/components/ui/form";
 import { FullScreenLoader } from "@/components/ui/spinner";
 import { api, DEMO_TOOLS, errorMessage } from "@/lib/api";
 import { cn, isValidEmail, isValidNgPhone } from "@/lib/format";
-import type { Role } from "@/lib/types";
+import type { AuthSession, Role } from "@/lib/types";
 
+type Mode = "login" | "signup";
 type Step = "email" | "otp" | "profile";
+
+const MODES: { value: Mode; label: string }[] = [
+  { value: "login", label: "Log in" },
+  { value: "signup", label: "Sign up" },
+];
 
 const DEMO_ACCOUNTS = [
   { label: "Customer (Ada)", email: "ada@hustla.test" },
@@ -32,6 +38,13 @@ function isWorkerArea(path: string): boolean {
   return path === "/worker" || path.startsWith("/worker/");
 }
 
+function destinationFor(role: Role, nextParam: string | null): string {
+  if (role === "WORKER") {
+    return nextParam && isWorkerArea(nextParam) ? nextParam : "/worker";
+  }
+  return nextParam && !isWorkerArea(nextParam) ? nextParam : "/search";
+}
+
 function LoginInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -39,6 +52,7 @@ function LoginInner() {
   const { user, loading, loginWithSession } = useAuth();
   const { toast } = useToast();
 
+  const [mode, setMode] = useState<Mode>("login");
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -54,14 +68,21 @@ function LoginInner() {
 
   useEffect(() => {
     if (loading || !user) return;
-    if (user.role === "WORKER") {
-      router.replace(nextParam && isWorkerArea(nextParam) ? nextParam : "/worker");
-    } else {
-      router.replace(nextParam && !isWorkerArea(nextParam) ? nextParam : "/search");
-    }
+    router.replace(destinationFor(user.role, nextParam));
   }, [loading, user, router, nextParam]);
 
   if (loading || user) return <FullScreenLoader />;
+
+  const switchMode = (next: Mode) => {
+    if (next === mode) return;
+    setMode(next);
+    setStep("email");
+    setCode("");
+    setDevCode(null);
+    setSignupToken(null);
+    setError(null);
+    setNotice(null);
+  };
 
   const requestCode = async (rawEmail: string) => {
     setError(null);
@@ -84,6 +105,12 @@ function LoginInner() {
     }
   };
 
+  const finishLogin = async (session: AuthSession) => {
+    await loginWithSession(session);
+    toast(`Welcome back, ${session.user.name.split(" ")[0]}!`);
+    router.replace(destinationFor(session.user.role, nextParam));
+  };
+
   const verifyCode = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
@@ -96,17 +123,15 @@ function LoginInner() {
     try {
       const res = await api.auth.verifyOtp(email, code.trim());
       if (res.status === "AUTHENTICATED") {
-        await loginWithSession({ token: res.token, user: res.user });
-        toast(`Welcome back, ${res.user.name.split(" ")[0]}!`);
-        router.replace(
-          res.user.role === "WORKER"
-            ? nextParam && isWorkerArea(nextParam)
-              ? nextParam
-              : "/worker"
-            : nextParam && !isWorkerArea(nextParam)
-              ? nextParam
-              : "/search"
-        );
+        if (mode === "signup") {
+          setNotice("You already have an account — we've logged you in.");
+        }
+        await finishLogin(res);
+      } else if (mode === "login") {
+        setMode("signup");
+        setSignupToken(res.signupToken);
+        setStep("profile");
+        setNotice("No account exists for that email yet. Fill in your details below to create one.");
       } else {
         setSignupToken(res.signupToken);
         setStep("profile");
@@ -139,7 +164,7 @@ function LoginInner() {
       const session = await api.auth.completeSignup({ signupToken, name: name.trim(), phone, role });
       await loginWithSession(session);
       toast(`Welcome to Hustla, ${session.user.name.split(" ")[0]}!`);
-      router.replace(role === "WORKER" ? "/worker/onboarding" : nextParam && !isWorkerArea(nextParam) ? nextParam : "/search");
+      router.replace(role === "WORKER" ? "/worker/onboarding" : destinationFor("CUSTOMER", nextParam));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -147,6 +172,7 @@ function LoginInner() {
     }
   };
 
+  const steps = mode === "signup" ? ["Email", "Code", "About you"] : ["Email", "Code"];
   const stepIndex = step === "email" ? 0 : step === "otp" ? 1 : 2;
 
   return (
@@ -162,8 +188,33 @@ function LoginInner() {
       </header>
 
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-5 pb-10">
+        <div
+          role="tablist"
+          aria-label="Log in or sign up"
+          className="mb-4 grid grid-cols-2 gap-1 rounded-2xl border-2 border-ink bg-card p-1 shadow-nb-sm"
+        >
+          {MODES.map((opt) => {
+            const active = mode === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => switchMode(opt.value)}
+                className={cn(
+                  "rounded-xl px-3 py-2 font-display text-sm uppercase tracking-wide transition-colors",
+                  active ? "border-2 border-ink bg-zest text-ink shadow-nb-xs" : "text-muted hover:text-ink"
+                )}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="mb-5 flex items-center gap-2">
-          {["Email", "Code", "About you"].map((label, i) => (
+          {steps.map((label, i) => (
             <div key={label} className="flex flex-1 items-center gap-2">
               <span
                 className={cn(
@@ -174,7 +225,7 @@ function LoginInner() {
                 {i < stepIndex ? <Check className="h-3 w-3" strokeWidth={3.2} /> : i + 1}
               </span>
               <span className={cn("text-xs font-bold", i === stepIndex ? "text-ink" : "text-muted")}>{label}</span>
-              {i < 2 && <span className="h-0.5 flex-1 rounded bg-ink/15" />}
+              {i < steps.length - 1 && <span className="h-0.5 flex-1 rounded bg-ink/15" />}
             </div>
           ))}
         </div>
@@ -193,11 +244,21 @@ function LoginInner() {
                 <div className="grid h-12 w-12 place-items-center rounded-xl border-2 border-ink bg-zest shadow-nb-sm">
                   <Mail className="h-6 w-6" strokeWidth={2.4} />
                 </div>
-                <h1 className="mt-4 font-display text-2xl uppercase tracking-tight">Log in or sign up</h1>
+                <h1 className="mt-4 font-display text-2xl uppercase tracking-tight">
+                  {mode === "login" ? "Welcome back" : "Create your account"}
+                </h1>
                 <p className="mt-1.5 text-sm text-ink/70">
-                  Enter your email and we&apos;ll send you a 6-digit code. No passwords needed.
+                  {mode === "login"
+                    ? "Enter your email and we'll send you a 6-digit code to log in. No passwords needed."
+                    : "Enter your email and we'll send you a 6-digit code to confirm it's you."}
                 </p>
               </div>
+
+              {notice && (
+                <div className="rounded-xl border-2 border-ink bg-sun px-3 py-2.5 text-xs font-bold leading-relaxed">
+                  {notice}
+                </div>
+              )}
 
               <Field label="Email address" htmlFor="login-email" required error={error}>
                 <Input
@@ -216,6 +277,32 @@ function LoginInner() {
               <Button type="submit" size="lg" fullWidth loading={busy}>
                 {busy ? "Sending code…" : "Send code"}
               </Button>
+
+              <p className="text-center text-xs text-muted">
+                {mode === "login" ? (
+                  <>
+                    New to Hustla?{" "}
+                    <button
+                      type="button"
+                      onClick={() => switchMode("signup")}
+                      className="font-bold text-ink underline underline-offset-2"
+                    >
+                      Sign up instead
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{" "}
+                    <button
+                      type="button"
+                      onClick={() => switchMode("login")}
+                      className="font-bold text-ink underline underline-offset-2"
+                    >
+                      Log in instead
+                    </button>
+                  </>
+                )}
+              </p>
 
               <p className="text-center text-xs text-muted">
                 By continuing you agree to our{" "}
@@ -324,9 +411,15 @@ function LoginInner() {
                 </div>
                 <h1 className="mt-4 font-display text-2xl uppercase tracking-tight">Almost there</h1>
                 <p className="mt-1.5 text-sm text-ink/70">
-                  Looks like you&apos;re new here. Tell us a little about yourself.
+                  Tell us a little about yourself to finish creating your account.
                 </p>
               </div>
+
+              {notice && (
+                <div className="rounded-xl border-2 border-ink bg-sun px-3 py-2.5 text-xs font-bold leading-relaxed">
+                  {notice}
+                </div>
+              )}
 
               <Field label="Full name" htmlFor="signup-name" required>
                 <Input

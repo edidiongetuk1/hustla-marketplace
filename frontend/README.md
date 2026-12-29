@@ -19,7 +19,7 @@ The checked-in `.env.local` runs the app in **live** mode against `http://localh
 | `NEXT_PUBLIC_API_URL` | `http://localhost:4000/api` | Base URL of the API (live mode) |
 | `NEXT_PUBLIC_DEMO_TOOLS` | – | `1` shows demo helpers (test-account chips on login, "Demo: approve me now") in live mode; match backend `ALLOW_DEMO_APPROVE=true` |
 
-Dev code is `123456` for any email address. Demo accounts: customer `ada@hustla.test`, workers `emeka@hustla.test` (Emeka, plumber) and `aisha@hustla.test` (Aisha, tailor). New sign-ups also give a Nigerian phone number, shared with a worker only after they accept a booking.
+Dev code is `123456` for any email address. Demo accounts: customer `ada@hustla.test`, workers `emeka@hustla.test` (Emeka, plumber) and `aisha@hustla.test` (Aisha, tailor). New sign-ups also give a Nigerian phone number, shared with a worker only after they accept a booking. The login page is a single page with a **Log in / Sign up** toggle; locations and trades cover all of Nigeria (see `src/lib/areas.ts` and `src/lib/trades.ts`).
 
 ## Scripts
 
