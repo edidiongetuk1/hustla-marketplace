@@ -75,7 +75,7 @@ export default function WorkerMap({
   );
 
   return (
-    <div className="h-[460px] w-full overflow-hidden rounded-2xl border-2 border-ink shadow-nb lg:h-[min(72vh,680px)]">
+    <div className="h-[460px] w-full overflow-hidden rounded-2xl border-2 border-ink shadow-nb xl:h-[min(72vh,680px)]">
       <MapContainer
         center={[center.lat, center.lng]}
         zoom={12}

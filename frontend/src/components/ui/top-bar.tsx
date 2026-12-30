@@ -26,7 +26,7 @@ export function TopBar({ title, subtitle, backHref, showBack = true, right, clas
         className
       )}
     >
-      <div className="flex items-center gap-3 px-4 py-3 lg:px-8">
+      <div className="flex items-center gap-3 px-4 py-3 xl:px-8">
         {showBack &&
           (backHref ? (
             <Link

@@ -115,8 +115,8 @@ function ProfileEditForm({ profile, userName }: { profile: WorkerMe; userName: s
     <div>
       <TopBar title="Edit profile" subtitle="Changes are visible to customers right away" backHref="/worker" />
 
-      <div className="space-y-4 px-4 pt-4 lg:px-8">
-        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+      <div className="space-y-4 px-4 pt-4 xl:px-8">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-start">
           <div className="space-y-4">
         <Card className="p-5">
           <h2 className="mb-3 font-display text-lg uppercase tracking-tight">Profile photo</h2>

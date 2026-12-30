@@ -27,7 +27,7 @@ function authorColor(name: string): string {
 
 function ProfileSkeleton() {
   return (
-    <div className="space-y-4 px-4 pt-5 lg:px-8">
+    <div className="space-y-4 px-4 pt-5 xl:px-8">
       <div className="h-44 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
       <div className="h-28 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
       <div className="h-40 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
@@ -78,7 +78,7 @@ export function WorkerProfileView({ id }: { id: string }) {
     return (
       <div>
         <TopBar title="Worker profile" backHref="/search" />
-        <div className="px-4 pt-6 lg:px-8">
+        <div className="px-4 pt-6 xl:px-8">
           <EmptyState
             icon={<AlertCircle className="h-6 w-6" strokeWidth={2.5} />}
             title="Worker not available"
@@ -104,8 +104,8 @@ export function WorkerProfileView({ id }: { id: string }) {
     <div>
       <TopBar title={worker.tradeName} subtitle={place} />
 
-      <div className="px-4 pt-4 lg:px-8">
-        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+      <div className="px-4 pt-4 xl:px-8">
+        <div className="flex flex-col gap-4 xl:grid xl:grid-cols-2 xl:items-start xl:gap-6">
           <div className="space-y-4">
         {/* HERO */}
         <Card className="p-5">
@@ -267,7 +267,7 @@ export function WorkerProfileView({ id }: { id: string }) {
         </div>
 
         {/* STICKY CTA */}
-        <div className={cn("sticky bottom-24 z-20 pt-1 lg:bottom-6")}>
+        <div className={cn("sticky bottom-24 z-20 pt-1 xl:bottom-6")}>
           <Button
             size="lg"
             fullWidth

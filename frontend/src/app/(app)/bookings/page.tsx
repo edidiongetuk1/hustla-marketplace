@@ -150,8 +150,8 @@ export default function BookingsPage() {
         }
       />
 
-      <div className="px-4 pt-4 lg:px-8">
-        <div className="grid grid-cols-2 gap-2.5 lg:max-w-md">
+      <div className="px-4 pt-4 xl:px-8">
+        <div className="grid grid-cols-2 gap-2.5 xl:max-w-md">
           {(
             [
               { key: "active" as const, label: "Active", count: active.length },
@@ -185,9 +185,9 @@ export default function BookingsPage() {
         </div>
       </div>
 
-      <div className="px-4 pt-4 lg:px-8">
+      <div className="px-4 pt-4 xl:px-8">
         {!bookings && !error && (
-          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2 2xl:grid-cols-3">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-40 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
             ))}
@@ -229,7 +229,7 @@ export default function BookingsPage() {
         )}
 
         {bookings && !error && shown.length > 0 && (
-          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2 2xl:grid-cols-3">
             {shown.map((booking) => (
               <BookingCard key={booking.id} booking={booking} />
             ))}

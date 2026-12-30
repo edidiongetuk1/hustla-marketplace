@@ -178,7 +178,7 @@ export default function LandingPage() {
       <section className="relative overflow-hidden border-b-2 border-ink bg-grid">
         <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-zest/70 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-16 h-64 w-64 rounded-full bg-blush/50 blur-2xl" />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pb-16 pt-12 sm:px-6 sm:pt-16 lg:grid-cols-[1.1fr_0.9fr] lg:gap-8 lg:pb-24">
+        <div className="relative mx-auto grid grid-cols-1 max-w-6xl items-center gap-12 px-4 pb-16 pt-12 sm:px-6 sm:pt-16 lg:grid-cols-[1.1fr_0.9fr] lg:gap-8 lg:pb-24">
           <div>
             <div className="inline-flex rotate-[-2deg] items-center gap-2 rounded-full border-2 border-ink bg-card px-3 py-1.5 text-xs font-bold uppercase tracking-wide shadow-nb-sm">
               <span className="relative flex h-2 w-2">
@@ -325,7 +325,7 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
+          <div className="mt-10 grid grid-cols-1 gap-6 md:grid-cols-3">
             {PROBLEMS.map((item, i) => {
               const Icon = item.icon;
               return (
@@ -378,7 +378,7 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {STEPS.map((step, i) => {
               const Icon = step.icon;
               return (
@@ -425,7 +425,7 @@ export default function LandingPage() {
 
       {/* FOR WORKERS */}
       <section id="workers" className="border-b-2 border-ink bg-ink py-16 text-paper sm:py-20">
-        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-2">
+        <div className="mx-auto grid grid-cols-1 max-w-6xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-2">
           <div>
             <span className="font-display text-xs uppercase tracking-[0.2em] text-zest">For skilled workers</span>
             <h2 className="mt-3 font-display text-3xl uppercase leading-[1.02] tracking-tight sm:text-5xl">
@@ -500,7 +500,7 @@ export default function LandingPage() {
 
       {/* WAITLIST */}
       <section id="waitlist" className="scroll-mt-20 border-b-2 border-ink bg-dots py-16 sm:py-20">
-        <div className="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
+        <div className="mx-auto grid grid-cols-1 max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:items-center">
           <div>
             <span className="inline-flex rotate-[-2deg] items-center gap-1.5 rounded-lg border-2 border-ink bg-sun px-3 py-1 text-xs font-bold uppercase shadow-nb-sm">
               <Clock className="h-3.5 w-3.5" strokeWidth={2.8} /> Pilot launching soon

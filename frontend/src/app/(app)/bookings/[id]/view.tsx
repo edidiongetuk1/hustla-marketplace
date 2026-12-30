@@ -250,7 +250,7 @@ export function BookingDetailView({ id }: { id: string }) {
     return (
       <div>
         <TopBar title="Booking" backHref="/bookings" />
-        <div className="space-y-4 px-4 pt-4 lg:px-8">
+        <div className="space-y-4 px-4 pt-4 xl:px-8">
           <div className="h-36 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
           <div className="h-28 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
           <div className="h-56 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
@@ -263,7 +263,7 @@ export function BookingDetailView({ id }: { id: string }) {
     return (
       <div>
         <TopBar title="Booking" backHref="/bookings" />
-        <div className="px-4 pt-6 lg:px-8">
+        <div className="px-4 pt-6 xl:px-8">
           <EmptyState
             icon={<AlertCircle className="h-6 w-6" strokeWidth={2.5} />}
             title="Booking not found"
@@ -445,8 +445,8 @@ export function BookingDetailView({ id }: { id: string }) {
     <div>
       <TopBar title="Booking" subtitle={`${booking.counterpartyName} · ${booking.reference}`} backHref="/bookings" />
 
-      <div className="px-4 pt-4 lg:px-8">
-        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-6">
+      <div className="px-4 pt-4 xl:px-8">
+        <div className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start xl:gap-6">
           <div className="space-y-4">
         {/* STATUS HERO */}
         <Card className="overflow-hidden p-0">

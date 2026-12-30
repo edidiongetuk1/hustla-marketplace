@@ -173,8 +173,8 @@ export function BookingFormView({ workerId }: { workerId: string }) {
     <div>
       <TopBar title={`Book ${firstName}`} subtitle={`${worker.tradeName} · ${worker.area}`} backHref={`/workers/${worker.id}`} />
 
-      <form onSubmit={handleSubmit} className="px-4 pt-4 lg:px-8" noValidate>
-        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-6">
+      <form onSubmit={handleSubmit} className="px-4 pt-4 xl:px-8" noValidate>
+        <div className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start xl:gap-6">
           <div className="space-y-4">
         <Card className="flex items-center gap-3 bg-zest p-3.5">
           <Avatar name={worker.name} color={worker.avatarColor} photoUrl={worker.photoUrl} size="md" />
@@ -307,7 +307,7 @@ export function BookingFormView({ workerId }: { workerId: string }) {
         </Card>
           </div>
 
-          <div className="space-y-4 lg:sticky lg:top-24">
+          <div className="space-y-4 xl:sticky xl:top-24">
         <div className="space-y-2.5 rounded-2xl border-2 border-ink bg-paper p-4">
           <div className="flex items-start gap-2.5 text-sm">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.6} />
