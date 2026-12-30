@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CalendarDays, Clock, Info, MapPin, Send, ShieldCheck } from "lucide-react";
+import { AlertCircle, CalendarDays, Clock, Info, LocateFixed, MapPin, Send, ShieldCheck } from "lucide-react";
+import { LocationPicker } from "@/components/map/location-picker-loader";
 import { useToast } from "@/components/providers/toast-provider";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { Field, Input, Textarea } from "@/components/ui/form";
 import { TopBar } from "@/components/ui/top-bar";
 import { VerifiedBadge } from "@/components/ui/verified-badge";
 import { api, errorMessage } from "@/lib/api";
+import { findArea } from "@/lib/areas";
 import { formatNaira, todayIso } from "@/lib/format";
 import type { WorkerProfile } from "@/lib/types";
 
@@ -34,6 +36,8 @@ export function BookingFormView({ workerId }: { workerId: string }) {
   const [description, setDescription] = useState("");
   const [address, setAddress] = useState("");
   const [area, setArea] = useState("");
+  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [locating, setLocating] = useState(false);
   const [date, setDate] = useState("");
   const [time, setTime] = useState("10:00");
   const [budget, setBudget] = useState("");
@@ -86,11 +90,16 @@ export function BookingFormView({ workerId }: { workerId: string }) {
     setSubmitting(true);
     try {
       const budgetValue = budget.trim() === "" ? null : Math.round(Number(budget.replace(/[^\d.]/g, "")));
+      const jobArea = area.trim() || worker?.area || "";
+      const areaEntry = findArea(jobArea);
+      const destination = pin ?? (areaEntry ? { lat: areaEntry.lat, lng: areaEntry.lng } : null);
       const booking = await api.bookings.create({
         workerId,
         description: description.trim(),
         address: address.trim(),
-        area: area.trim() || worker?.area || "",
+        area: jobArea,
+        lat: destination ? destination.lat : null,
+        lng: destination ? destination.lng : null,
         scheduledDate: date,
         scheduledTime: time,
         budget: budgetValue,
@@ -137,12 +146,36 @@ export function BookingFormView({ workerId }: { workerId: string }) {
 
   const firstName = worker.name.split(" ")[0];
   const today = todayIso();
+  const areaEntry = findArea(area.trim() || worker.area);
+  const areaCenter = areaEntry ? { lat: areaEntry.lat, lng: areaEntry.lng } : null;
+
+  const locateMe = () => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      toast("Location isn't available on this device. Tap the map to place the pin instead.", "error");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setPin({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setLocating(false);
+        toast("Pin moved to your current location.", "success");
+      },
+      () => {
+        setLocating(false);
+        toast("Couldn't get your location. Tap the map to place the pin instead.", "error");
+      },
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 60000 }
+    );
+  };
 
   return (
     <div>
       <TopBar title={`Book ${firstName}`} subtitle={`${worker.tradeName} · ${worker.area}`} backHref={`/workers/${worker.id}`} />
 
-      <form onSubmit={handleSubmit} className="space-y-4 px-4 pt-4" noValidate>
+      <form onSubmit={handleSubmit} className="px-4 pt-4 lg:px-8" noValidate>
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-6">
+          <div className="space-y-4">
         <Card className="flex items-center gap-3 bg-zest p-3.5">
           <Avatar name={worker.name} color={worker.avatarColor} photoUrl={worker.photoUrl} size="md" />
           <div className="min-w-0 flex-1">
@@ -193,6 +226,40 @@ export function BookingFormView({ workerId }: { workerId: string }) {
             />
           </Field>
 
+          <div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-bold">
+                Pin the exact spot <span className="font-semibold text-muted">(optional)</span>
+              </span>
+            </div>
+            {areaCenter && <LocationPicker center={areaCenter} value={pin} onChange={setPin} />}
+            <div className="mt-2 flex flex-wrap items-center gap-2.5">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={locating}
+                icon={<LocateFixed className="h-3.5 w-3.5" strokeWidth={2.6} />}
+                onClick={locateMe}
+              >
+                {locating ? "Locating…" : "Use my current location"}
+              </Button>
+              {pin && (
+                <button
+                  type="button"
+                  onClick={() => setPin(null)}
+                  className="text-xs font-bold underline underline-offset-2"
+                >
+                  Reset to area centre
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              Tap the map or drag the pin to your gate. The worker only sees this pin after accepting your booking
+              — and can get directions to it inside Hustla.
+            </p>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <Field label="Date" htmlFor="job-date" required error={errors.date}>
               <div className="relative">
@@ -238,7 +305,9 @@ export function BookingFormView({ workerId }: { workerId: string }) {
             </div>
           </Field>
         </Card>
+          </div>
 
+          <div className="space-y-4 lg:sticky lg:top-24">
         <div className="space-y-2.5 rounded-2xl border-2 border-ink bg-paper p-4">
           <div className="flex items-start gap-2.5 text-sm">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.6} />
@@ -282,6 +351,8 @@ export function BookingFormView({ workerId }: { workerId: string }) {
           <span className="inline-flex items-center gap-1">
             <Clock className="h-3.5 w-3.5" strokeWidth={2.4} /> Reply usually same day
           </span>
+        </div>
+          </div>
         </div>
       </form>
     </div>

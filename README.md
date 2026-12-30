@@ -1,6 +1,6 @@
 # Hustla
 
-Mobile-first marketplace connecting customers in Nigeria with verified skilled workers (plumbers, electricians, tailors, mechanics and more). Search → verify → book → pay on completion → rate.
+Mobile-first marketplace connecting customers in Nigeria with verified skilled workers (plumbers, electricians, tailors, mechanics and more). Search → verify → book → pay on completion → rate. The customer/worker app is a responsive Next.js PWA: mobile layout on phones (bottom tab bar, safe areas), desktop layout with a sidebar on larger screens.
 
 The project is split into separate applications that talk only over HTTP:
 
@@ -51,7 +51,10 @@ The frontend can also run with no backend at all: set `NEXT_PUBLIC_API_MODE=mock
 - Email + one-time code login and sign-up on one page with a Log in / Sign up toggle (phone number collected as contact info), choosing Customer or Worker
 - Worker onboarding: trade (plumber, electrician, tailor, mechanic, carpenter, painter, cleaner, AC technician, generator repair, tiler, hairdresser, barber, or Others), service area, starting rate, past-work photos, profile photo
 - ID verification (result stored, never the raw ID number) with a Verified badge; only Verified workers appear in search
-- Nigeria-wide nearby search by trade and area or GPS — every state plus the FCT, with state capitals and major cities (typing a state name resolves to its main city); your last location is remembered. Sorted by nearest / top rated / available now, with map
+- Nigeria-wide nearby search by trade and area or GPS — every state plus the FCT, with state capitals and major cities (typing a state name resolves to its main city); your last location is remembered. Sorted by nearest / top rated / available now, with map (list + map side by side on desktop)
+- Optional exact job pin on the booking form: the customer taps the map, drags the pin, or uses their current location; the worker only sees the pin after accepting
+- In-app job map and directions for workers: once a booking is accepted, the booking page shows the job on a map and a **Get directions from my location** button that draws the driving route (distance + estimated drive time) inside the app — no API key, no Google Maps, and nothing opens outside Hustla. Uses OpenStreetMap tiles and the public OSRM demo routing API; the route is shown in-app only, never handed off to an external navigation app
+- Responsive UI: mobile-first PWA (bottom tab bar, safe-area padding) that switches to a desktop layout from `lg` (1024px) — fixed left sidebar, two-column booking/profile pages, side-by-side search results and map, and card grids for bookings
 - Booking lifecycle: `REQUESTED → ACCEPTED → IN_PROGRESS → COMPLETED → PAID → RATED`, plus `DECLINED`, `CANCELLED`, `DISPUTED`
 - Pay on completion via Paystack with automatic 10% commission / 90% worker payout — split at charge time to the worker's bank account through a Paystack subaccount
 - Worker payout account on the worker profile: pick a bank, enter a 10-digit account number, account name verified with the bank and saved masked (auto payout on); workers without one are settled manually
@@ -73,7 +76,7 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
 
 - ID verification stores the **result only** — the raw ID number is never saved or logged.
 - ID document photos are stored privately (not web-served) and deleted as soon as verification is decided; instant checks, demo-approve and admin approve/reject delete them immediately. Until a decision they are readable only by a signed-in admin.
-- A worker sees the customer's exact address and phone only after accepting the booking.
+- A worker sees the customer's exact address, phone and job pin only after accepting the booking. Customers never see the job map or pin.
 - No background or live location tracking — only the worker's chosen service area.
 - Card details go straight to Paystack's hosted checkout; the API never sees them.
 - Bank details are private to the worker who saved them: the API returns only the bank, resolved account name and a masked account number to that worker, and never includes them in public worker profiles or search results. Subaccounts live in Paystack; the API stores only their code.
@@ -87,6 +90,7 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
   - **Uploads (Supabase Storage free tier)**: set `STORAGE_PROVIDER=supabase`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`; `pnpm db:setup` creates the `hustla-public` and `hustla-private` buckets if missing.
   - **Hosting the API on Vercel**: import the repo as a project with **Root Directory `backend`** — [`backend/api/index.js`](backend/api/index.js) boots the same Express app as one Node function and [`backend/vercel.json`](backend/vercel.json) builds it (`pnpm build`), bundles `db/schema.sql` for the boot-time schema apply, and rewrites every request to the function. The project must run as framework preset **Other** — `vercel.json` pins `"framework": null`, and if the dashboard auto-detected "Express" (it matches the `express` dependency), switch Framework Preset to Other and redeploy, otherwise Vercel tries to compile the TypeScript server itself. Two serverless constraints: the filesystem is read-only, so `STORAGE_PROVIDER=supabase` is required, and request bodies are capped at 4.5 MB, so keep `MAX_UPLOAD_MB` at 3 or lower. Use Supabase's **pooler** URI for `DATABASE_URL` and put the function in a region near the Supabase project.
   - Put every key in your host's environment-variable dashboard (or `backend/.env` locally) — never in git and never in `NEXT_PUBLIC_*` variables. See [`backend/README.md`](backend/README.md) for the full env reference and endpoint list.
+- **Maps and routing (no key)**: the maps use OpenStreetMap tiles (`tile.openstreetmap.org`) and directions use the public OSRM demo server (`router.project-osrm.org`) directly from the browser — no API key or env var, and no user location is sent to any Hustla server. Those public services are fine for development and light traffic; for heavy production traffic, point the tile URL in `frontend/src/components/map/*` and the routing URL in `job-map.tsx` at a commercial or self-hosted provider (MapTiler, Mapbox, self-hosted OSRM). Keep the standard OpenStreetMap attribution.
 - **Frontend**: set `NEXT_PUBLIC_API_MODE=live`, `NEXT_PUBLIC_API_URL=https://<api-host>/api`, drop `NEXT_PUBLIC_DEMO_TOOLS`, and deploy to Vercel. Point the backend's `FRONTEND_URL` / `CORS_ORIGINS` at the deployed origin.
 - **Admin**: set `NEXT_PUBLIC_API_URL=https://<api-host>/api`, unset `NEXT_PUBLIC_DEMO_HINT` (hides the dev credentials hint), and deploy separately. See [`admin/README.md`](admin/README.md).
 

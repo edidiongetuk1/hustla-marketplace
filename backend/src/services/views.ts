@@ -209,6 +209,8 @@ export async function toBookingView(db: Db, booking: BookingRow, user: UserRow):
     description: booking.description,
     area: booking.area,
     address: addressVisible ? booking.address : null,
+    lat: addressVisible ? booking.lat : null,
+    lng: addressVisible ? booking.lng : null,
     scheduledDate: booking.scheduled_date,
     scheduledTime: booking.scheduled_time,
     customerBudget: booking.customer_budget,

@@ -115,7 +115,9 @@ function ProfileEditForm({ profile, userName }: { profile: WorkerMe; userName: s
     <div>
       <TopBar title="Edit profile" subtitle="Changes are visible to customers right away" backHref="/worker" />
 
-      <div className="space-y-4 px-4 pt-4">
+      <div className="space-y-4 px-4 pt-4 lg:px-8">
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+          <div className="space-y-4">
         <Card className="p-5">
           <h2 className="mb-3 font-display text-lg uppercase tracking-tight">Profile photo</h2>
           <ProfilePhotoPicker
@@ -200,7 +202,9 @@ function ProfileEditForm({ profile, userName }: { profile: WorkerMe; userName: s
             />
           </Field>
         </Card>
+          </div>
 
+          <div className="space-y-4">
         <Card className="p-5">
           <h2 className="mb-3 font-display text-lg uppercase tracking-tight">Service area</h2>
           <AreaPicker
@@ -238,6 +242,8 @@ function ProfileEditForm({ profile, userName }: { profile: WorkerMe; userName: s
             </span>
           </Card>
         )}
+          </div>
+        </div>
 
         {error && (
           <div role="alert" className="rounded-xl border-2 border-ink bg-danger-soft px-3.5 py-3 text-sm font-bold">

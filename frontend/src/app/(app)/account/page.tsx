@@ -88,7 +88,7 @@ export default function AccountPage() {
     <div>
       <TopBar title="Account" subtitle="Your Hustla profile and settings" showBack={false} />
 
-      <div className="space-y-4 px-4 pt-4">
+      <div className="grid gap-4 px-4 pt-4 md:grid-cols-2 md:items-start lg:px-8">
         {/* PROFILE */}
         <Card className="p-5">
           <div className="flex items-start gap-4">
@@ -198,14 +198,14 @@ export default function AccountPage() {
           variant="secondary"
           size="lg"
           fullWidth
-          className="text-danger"
+          className="text-danger md:col-span-2"
           icon={<LogOut className="h-5 w-5" strokeWidth={2.6} />}
           onClick={handleLogout}
         >
           Log out
         </Button>
 
-        <p className="pb-2 text-center text-[11px] text-muted">
+        <p className="pb-2 text-center text-[11px] text-muted md:col-span-2">
           Hustla v1 · Built for Nigeria · {user.role === "WORKER" ? "Worker account" : "Customer account"}
         </p>
       </div>

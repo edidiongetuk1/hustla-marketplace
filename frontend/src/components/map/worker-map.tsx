@@ -33,12 +33,27 @@ function FitBounds({ points }: { points: [number, number][] }) {
   const map = useMap();
   useEffect(() => {
     if (points.length === 0) return;
-    if (points.length === 1) {
-      map.setView(points[0], 13);
-      return;
-    }
-    const bounds = L.latLngBounds(points);
-    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 14 });
+    const apply = () => {
+      if (points.length === 1) {
+        map.setView(points[0], 13);
+        return;
+      }
+      const bounds = L.latLngBounds(points);
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 14 });
+    };
+    // The map may be mounted inside a hidden (display:none) column on mobile list view;
+    // wait until it actually has a size, then fit once it becomes visible.
+    let hidden = map.getSize().x === 0;
+    if (!hidden) apply();
+    const observer = new ResizeObserver(() => {
+      map.invalidateSize();
+      const size = map.getSize();
+      const visible = size.x > 0 && size.y > 0;
+      if (visible && hidden) apply();
+      hidden = !visible;
+    });
+    observer.observe(map.getContainer());
+    return () => observer.disconnect();
   }, [points, map]);
   return null;
 }
@@ -60,7 +75,7 @@ export default function WorkerMap({
   );
 
   return (
-    <div className="h-[460px] w-full overflow-hidden rounded-2xl border-2 border-ink shadow-nb">
+    <div className="h-[460px] w-full overflow-hidden rounded-2xl border-2 border-ink shadow-nb lg:h-[min(72vh,680px)]">
       <MapContainer
         center={[center.lat, center.lng]}
         zoom={12}

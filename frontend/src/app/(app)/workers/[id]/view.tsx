@@ -27,7 +27,7 @@ function authorColor(name: string): string {
 
 function ProfileSkeleton() {
   return (
-    <div className="space-y-4 px-4 pt-5">
+    <div className="space-y-4 px-4 pt-5 lg:px-8">
       <div className="h-44 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
       <div className="h-28 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
       <div className="h-40 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
@@ -78,7 +78,7 @@ export function WorkerProfileView({ id }: { id: string }) {
     return (
       <div>
         <TopBar title="Worker profile" backHref="/search" />
-        <div className="px-4 pt-6">
+        <div className="px-4 pt-6 lg:px-8">
           <EmptyState
             icon={<AlertCircle className="h-6 w-6" strokeWidth={2.5} />}
             title="Worker not available"
@@ -104,7 +104,9 @@ export function WorkerProfileView({ id }: { id: string }) {
     <div>
       <TopBar title={worker.tradeName} subtitle={place} />
 
-      <div className="space-y-4 px-4 pt-4">
+      <div className="px-4 pt-4 lg:px-8">
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+          <div className="space-y-4">
         {/* HERO */}
         <Card className="p-5">
           <div className="flex items-start gap-4">
@@ -200,7 +202,9 @@ export function WorkerProfileView({ id }: { id: string }) {
             </div>
           )}
         </Card>
+          </div>
 
+          <div className="space-y-4">
         {/* REVIEWS */}
         <Card className="p-5">
           <div className="flex items-center justify-between">
@@ -263,7 +267,7 @@ export function WorkerProfileView({ id }: { id: string }) {
         </div>
 
         {/* STICKY CTA */}
-        <div className={cn("sticky bottom-24 z-20 pt-1")}>
+        <div className={cn("sticky bottom-24 z-20 pt-1 lg:bottom-6")}>
           <Button
             size="lg"
             fullWidth
@@ -277,6 +281,8 @@ export function WorkerProfileView({ id }: { id: string }) {
         <p className="pb-2 text-center text-[11px] text-muted">
           You only pay after the job is completed. Questions? Call {firstName} after booking is accepted.
         </p>
+          </div>
+        </div>
       </div>
     </div>
   );

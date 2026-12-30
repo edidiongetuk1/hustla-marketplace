@@ -23,7 +23,7 @@ const SORTS: { value: SearchSort; label: string }[] = [
 
 function ResultsSkeleton() {
   return (
-    <div className="space-y-3.5 px-4 pt-4">
+    <div className="space-y-3.5 px-4 pt-4 lg:px-8">
       {[0, 1, 2].map((i) => (
         <div key={i} className="flex animate-pulse-soft gap-3 rounded-2xl border-2 border-ink bg-card p-3.5 shadow-nb">
           <div className="h-16 w-16 shrink-0 rounded-xl bg-line" />
@@ -106,19 +106,21 @@ function ResultsInner() {
         }
         backHref="/search"
         right={
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setView((v) => (v === "list" ? "map" : "list"))}
-            icon={view === "list" ? <MapIcon className="h-3.5 w-3.5" strokeWidth={2.6} /> : <List className="h-3.5 w-3.5" strokeWidth={2.6} />}
-          >
-            {view === "list" ? "Map" : "List"}
-          </Button>
+          <span className="lg:hidden">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setView((v) => (v === "list" ? "map" : "list"))}
+              icon={view === "list" ? <MapIcon className="h-3.5 w-3.5" strokeWidth={2.6} /> : <List className="h-3.5 w-3.5" strokeWidth={2.6} />}
+            >
+              {view === "list" ? "Map" : "List"}
+            </Button>
+          </span>
         }
       />
 
       {!loading && !error && (
-        <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-1 pt-4">
+        <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-1 pt-4 lg:px-8">
           {SORTS.map((option) => {
             const active = sort === option.value;
             return (
@@ -142,7 +144,7 @@ function ResultsInner() {
       {loading && <ResultsSkeleton />}
 
       {!loading && error && (
-        <div className="px-4 pt-5">
+        <div className="px-4 pt-5 lg:px-8">
           {trade ? (
             <EmptyState
               icon={<AlertCircle className="h-6 w-6" strokeWidth={2.5} />}
@@ -173,7 +175,7 @@ function ResultsInner() {
       )}
 
       {!loading && !error && data && workers.length === 0 && (
-        <div className="px-4 pt-5">
+        <div className="px-4 pt-5 lg:px-8">
           <EmptyState
             icon={<SearchX className="h-6 w-6" strokeWidth={2.5} />}
             title={`No ${trade?.plural.toLowerCase() ?? "workers"} here yet`}
@@ -188,9 +190,19 @@ function ResultsInner() {
       )}
 
       {!loading && !error && data && center && workers.length > 0 && (
-        <div className="px-4 pt-4">
-          {view === "map" ? (
-            <>
+        <div className="px-4 pt-4 lg:px-8">
+          <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+            <div className={cn("space-y-3.5", view === "map" && "hidden lg:block")}>
+              {workers.map((worker) => (
+                <WorkerCard key={worker.id} worker={worker} highlight={worker.id === selectedId} />
+              ))}
+              <div className="flex items-center justify-center gap-1.5 pt-1.5 text-xs font-semibold text-muted">
+                <ShieldCheck className="h-4 w-4" strokeWidth={2.4} />
+                Only ID-verified workers are listed on Hustla.
+              </div>
+            </div>
+
+            <div className={cn("lg:sticky lg:top-24", view === "list" && "hidden lg:block")}>
               <WorkerMap
                 center={center}
                 workers={workers}
@@ -198,30 +210,18 @@ function ResultsInner() {
                 onSelect={setSelectedId}
               />
               <p className="mt-3 text-center text-xs font-semibold text-muted">
-                Tap a price pin to see the worker, or switch to List view.
+                Tap a price pin to see the worker{view === "map" ? ", or switch to List view." : "."}
               </p>
               {selectedId && (
-                <div className="mt-3">
+                <div className="mt-3 lg:hidden">
                   {(() => {
                     const selected = workers.find((w) => w.id === selectedId);
                     return selected ? <WorkerCard worker={selected} highlight /> : null;
                   })()}
                 </div>
               )}
-            </>
-          ) : (
-            <>
-              <div className="space-y-3.5">
-                {workers.map((worker) => (
-                  <WorkerCard key={worker.id} worker={worker} highlight={worker.id === selectedId} />
-                ))}
-              </div>
-              <div className="mt-5 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted">
-                <ShieldCheck className="h-4 w-4" strokeWidth={2.4} />
-                Only ID-verified workers are listed on Hustla.
-              </div>
-            </>
-          )}
+            </div>
+          </div>
         </div>
       )}
     </div>

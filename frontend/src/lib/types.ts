@@ -185,6 +185,8 @@ export interface Booking {
   description: string;
   area: string;
   address: string | null;
+  lat: number | null;
+  lng: number | null;
   scheduledDate: string;
   scheduledTime: string;
   customerBudget: number | null;
@@ -217,6 +219,8 @@ export interface CreateBookingPayload {
   description: string;
   address: string;
   area: string;
+  lat?: number | null;
+  lng?: number | null;
   scheduledDate: string;
   scheduledTime: string;
   budget: number | null;

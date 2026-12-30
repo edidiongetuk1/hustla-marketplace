@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   description TEXT NOT NULL,
   area TEXT NOT NULL,
   address TEXT NOT NULL,
+  lat REAL,
+  lng REAL,
   scheduled_date TEXT NOT NULL,
   scheduled_time TEXT NOT NULL,
   customer_budget INTEGER,

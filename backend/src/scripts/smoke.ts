@@ -319,6 +319,8 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     description: "Kitchen tap is leaking badly under the sink cabinet.",
     address: "14 Bode Thomas Street, Surulere, Lagos",
     area: "Surulere",
+    lat: 6.5005,
+    lng: 3.3587,
     scheduledDate: tomorrow,
     scheduledTime: "10:00",
     budget: 9000,
@@ -351,6 +353,16 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     404,
     "NOT_FOUND"
   );
+  expectError(
+    await api("POST", "/api/bookings", { token: adaToken, body: { ...bookingPayload, lat: 200, lng: 3.3 } }),
+    400,
+    "VALIDATION"
+  );
+  expectError(
+    await api("POST", "/api/bookings", { token: adaToken, body: { ...bookingPayload, lng: undefined } }),
+    400,
+    "VALIDATION"
+  );
 
   const created = await api("POST", "/api/bookings", { token: adaToken, body: bookingPayload });
   assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -361,12 +373,16 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(booking.agreedPrice, null);
   assert.equal(booking.commission, null);
   assert.equal(booking.address, bookingPayload.address);
+  assert.equal(booking.lat, 6.5005);
+  assert.equal(booking.lng, 3.3587);
   assert.equal(booking.customerPhone, "+2348022220001");
 
   const workerSeesRequested = await api("GET", `/api/bookings/${booking.id}`, { token: emekaToken });
   assert.equal(workerSeesRequested.status, 200);
   assert.equal(workerSeesRequested.body.viewerRole, "WORKER");
   assert.equal(workerSeesRequested.body.address, null, "address hidden from worker before accept");
+  assert.equal(workerSeesRequested.body.lat, null, "location pin hidden from worker before accept");
+  assert.equal(workerSeesRequested.body.lng, null, "location pin hidden from worker before accept");
   assert.equal(workerSeesRequested.body.customerPhone, null, "phone hidden from worker before accept");
   assert.equal(workerSeesRequested.body.counterpartyName, "Adaeze Obi");
 
@@ -396,6 +412,8 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(accepted.body.workerPayout, 9000);
   assert.ok(accepted.body.acceptedAt);
   assert.equal(accepted.body.address, bookingPayload.address, "worker sees address after accept");
+  assert.equal(accepted.body.lat, 6.5005, "worker sees location pin after accept");
+  assert.equal(accepted.body.lng, 3.3587, "worker sees location pin after accept");
   assert.equal(accepted.body.customerPhone, "+2348022220001", "worker sees phone after accept");
   expectError(
     await api("POST", `/api/bookings/${booking.id}/accept`, { token: emekaToken, body: { price: 10000 } }),

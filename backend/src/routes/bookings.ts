@@ -54,6 +54,21 @@ export function bookingsRouter(ctx: AppContext): Router {
     }
 
     const area = str(body.area).trim() || worker.area;
+
+    let lat: number | null = null;
+    let lng: number | null = null;
+    const hasLat = body.lat !== null && body.lat !== undefined;
+    const hasLng = body.lng !== null && body.lng !== undefined;
+    if (hasLat || hasLng) {
+      lat = Number(body.lat);
+      lng = Number(body.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        fail("The location pin is invalid. Drag the pin again or leave it off.");
+      }
+      lat = Math.round(lat * 1e6) / 1e6;
+      lng = Math.round(lng * 1e6) / 1e6;
+    }
+
     const booking = await db.transaction(async (tx) => {
       const seq = await nextSeq(tx);
       const now = nowIso();
@@ -67,6 +82,8 @@ export function bookingsRouter(ctx: AppContext): Router {
         description,
         area,
         address,
+        lat,
+        lng,
         scheduled_date: scheduledDate,
         scheduled_time: scheduledTime,
         customer_budget: budget,
@@ -93,11 +110,11 @@ export function bookingsRouter(ctx: AppContext): Router {
       };
       await tx.run(
         `INSERT INTO bookings (
-           id, reference, customer_id, customer_name, customer_phone, worker_id, description, area, address,
+           id, reference, customer_id, customer_name, customer_phone, worker_id, description, area, address, lat, lng,
            scheduled_date, scheduled_time, customer_budget, agreed_price, status, created_at, updated_at,
            accepted_at, started_at, completed_at, paid_at, rated_at, declined_at, cancelled_at, disputed_at,
            cancel_reason, decline_reason, dispute_reason, payment_reference
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.id,
           row.reference,
@@ -108,6 +125,8 @@ export function bookingsRouter(ctx: AppContext): Router {
           row.description,
           row.area,
           row.address,
+          row.lat,
+          row.lng,
           row.scheduled_date,
           row.scheduled_time,
           row.customer_budget,

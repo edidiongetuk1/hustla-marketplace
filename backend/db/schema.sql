@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   description TEXT NOT NULL,
   area TEXT NOT NULL,
   address TEXT NOT NULL,
+  lat DOUBLE PRECISION,
+  lng DOUBLE PRECISION,
   scheduled_date TEXT NOT NULL,
   scheduled_time TEXT NOT NULL,
   customer_budget INTEGER,
@@ -115,6 +117,9 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 CREATE INDEX IF NOT EXISTS idx_bookings_customer ON bookings (customer_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bookings_worker ON bookings (worker_id, created_at DESC);
+-- Exact job pin (optional, v0.9.0): set by the customer on the map, shown to the worker only after accept.
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings (status);
 
 CREATE TABLE IF NOT EXISTS reviews (

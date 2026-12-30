@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useToast } from "@/components/providers/toast-provider";
+import { JobMap } from "@/components/map/job-map-loader";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -29,6 +30,7 @@ import { StatusChip } from "@/components/ui/status-chip";
 import { TopBar } from "@/components/ui/top-bar";
 import { VerifiedBadge } from "@/components/ui/verified-badge";
 import { api, errorMessage } from "@/lib/api";
+import { findArea } from "@/lib/areas";
 import {
   cn,
   formatCrewDate,
@@ -248,7 +250,7 @@ export function BookingDetailView({ id }: { id: string }) {
     return (
       <div>
         <TopBar title="Booking" backHref="/bookings" />
-        <div className="space-y-4 px-4 pt-4">
+        <div className="space-y-4 px-4 pt-4 lg:px-8">
           <div className="h-36 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
           <div className="h-28 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
           <div className="h-56 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
@@ -261,7 +263,7 @@ export function BookingDetailView({ id }: { id: string }) {
     return (
       <div>
         <TopBar title="Booking" backHref="/bookings" />
-        <div className="px-4 pt-6">
+        <div className="px-4 pt-6 lg:px-8">
           <EmptyState
             icon={<AlertCircle className="h-6 w-6" strokeWidth={2.5} />}
             title="Booking not found"
@@ -287,6 +289,14 @@ export function BookingDetailView({ id }: { id: string }) {
   const canDispute = CAN_DISPUTE.includes(booking.status);
   const canCancel = !isWorkerView && (booking.status === "REQUESTED" || booking.status === "ACCEPTED");
   const steps = buildTimeline(booking);
+
+  const jobDestination = (() => {
+    if (booking.lat != null && booking.lng != null) {
+      return { lat: booking.lat, lng: booking.lng, label: booking.area, exact: true };
+    }
+    const areaEntry = findArea(booking.area);
+    return areaEntry ? { lat: areaEntry.lat, lng: areaEntry.lng, label: areaEntry.name, exact: false } : null;
+  })();
 
   const acceptDigits = acceptPrice.replace(/[^\d]/g, "");
   const acceptNumber = acceptDigits === "" ? NaN : Number(acceptDigits);
@@ -435,7 +445,9 @@ export function BookingDetailView({ id }: { id: string }) {
     <div>
       <TopBar title="Booking" subtitle={`${booking.counterpartyName} · ${booking.reference}`} backHref="/bookings" />
 
-      <div className="space-y-4 px-4 pt-4">
+      <div className="px-4 pt-4 lg:px-8">
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-6">
+          <div className="space-y-4">
         {/* STATUS HERO */}
         <Card className="overflow-hidden p-0">
           <div className={cn("p-4", hero.bg)}>
@@ -679,6 +691,15 @@ export function BookingDetailView({ id }: { id: string }) {
           </Card>
         )}
 
+        {/* JOB MAP — worker only, once the address has been shared (booking accepted) */}
+        {isWorkerView && booking.address && jobDestination && (
+          <JobMap
+            destination={{ lat: jobDestination.lat, lng: jobDestination.lng, label: jobDestination.label }}
+            address={booking.address}
+            exact={jobDestination.exact}
+          />
+        )}
+
         {/* DETAILS */}
         <Card className="p-5">
           <h2 className="font-display text-lg uppercase tracking-tight">Job details</h2>
@@ -700,7 +721,9 @@ export function BookingDetailView({ id }: { id: string }) {
             />
           </div>
         </Card>
+          </div>
 
+          <div className="space-y-4">
         {/* PAYMENT */}
         <Card className="p-5">
           <h2 className="font-display text-lg uppercase tracking-tight">Payment</h2>
@@ -859,6 +882,8 @@ export function BookingDetailView({ id }: { id: string }) {
         <p className="pb-2 text-center text-[11px] text-muted">
           Booking ref {booking.reference} · Questions? Contact Hustla support.
         </p>
+          </div>
+        </div>
       </div>
 
       {/* ACCEPT SHEET */}

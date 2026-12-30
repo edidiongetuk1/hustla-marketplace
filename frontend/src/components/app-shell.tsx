@@ -4,7 +4,9 @@ import { useEffect, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ClipboardList, LayoutGrid, Search, UserRound } from "lucide-react";
+import { Logo } from "@/components/brand";
 import { useAuth } from "@/components/providers/auth-provider";
+import { Avatar } from "@/components/ui/avatar";
 import { FullScreenLoader } from "@/components/ui/spinner";
 import { cn } from "@/lib/format";
 import type { Role } from "@/lib/types";
@@ -62,7 +64,7 @@ function BottomNav({ role }: { role: Role }) {
   const pathname = usePathname();
   const items = role === "WORKER" ? WORKER_NAV : CUSTOMER_NAV;
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-ink bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+    <nav className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-ink bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
       <div className="mx-auto flex max-w-xl items-center justify-around gap-2 px-4 py-2.5">
         {items.map((item) => {
           const active = item.match(pathname);
@@ -87,6 +89,56 @@ function BottomNav({ role }: { role: Role }) {
       </div>
       <div className="h-[env(safe-area-inset-bottom)]" />
     </nav>
+  );
+}
+
+function SideNav({ role }: { role: Role }) {
+  const pathname = usePathname();
+  const { user, workerProfile } = useAuth();
+  const items = role === "WORKER" ? WORKER_NAV : CUSTOMER_NAV;
+  if (!user) return null;
+  return (
+    <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r-2 border-ink bg-card px-4 py-6 lg:flex xl:w-64">
+      <Logo href={role === "WORKER" ? "/worker" : "/search"} />
+      <nav className="mt-8 flex flex-col gap-2" aria-label="Main">
+        {items.map((item) => {
+          const active = item.match(pathname);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors",
+                active
+                  ? "border-2 border-ink bg-zest text-ink shadow-nb-sm"
+                  : "border-2 border-transparent text-muted hover:bg-ink/5 hover:text-ink"
+              )}
+            >
+              <Icon className="h-5 w-5" strokeWidth={active ? 2.8 : 2.2} />
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="mt-auto border-t-2 border-dashed border-ink/15 pt-4">
+        <Link href="/account" className="flex items-center gap-2.5 rounded-xl p-2 transition-colors hover:bg-paper">
+          <Avatar
+            name={user.name}
+            color={workerProfile?.avatarColor ?? "#ffd23f"}
+            photoUrl={workerProfile?.photoUrl}
+            size="sm"
+          />
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-bold leading-tight">{user.name}</span>
+            <span className="block text-[11px] font-semibold text-muted">
+              {role === "WORKER" ? "Worker account" : "Customer account"}
+            </span>
+          </span>
+        </Link>
+      </div>
+    </aside>
   );
 }
 
@@ -152,8 +204,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (redirecting) return <FullScreenLoader label="Taking you there…" />;
 
   return (
-    <div className="min-h-dvh bg-paper">
-      <div className={cn("mx-auto w-full max-w-xl", onOnboarding ? "pb-8" : "pb-28")}>{children}</div>
+    <div className="min-h-dvh bg-paper lg:flex">
+      {!onOnboarding && <SideNav role={user.role} />}
+      <div className="min-w-0 flex-1">
+        <div className={cn("mx-auto w-full max-w-xl lg:max-w-6xl", onOnboarding ? "pb-8" : "pb-28 lg:pb-12")}>
+          {children}
+        </div>
+      </div>
       {!onOnboarding && <BottomNav role={user.role} />}
     </div>
   );

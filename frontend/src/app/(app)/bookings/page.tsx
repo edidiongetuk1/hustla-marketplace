@@ -51,7 +51,7 @@ function BookingCard({ booking }: { booking: Booking }) {
   return (
     <Link
       href={`/bookings/${booking.id}`}
-      className="block rounded-2xl border-2 border-ink bg-card p-4 shadow-nb transition-transform hover:-translate-y-0.5 active:translate-y-0"
+      className="block h-full rounded-2xl border-2 border-ink bg-card p-4 shadow-nb transition-transform hover:-translate-y-0.5 active:translate-y-0"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -150,8 +150,8 @@ export default function BookingsPage() {
         }
       />
 
-      <div className="px-4 pt-4">
-        <div className="grid grid-cols-2 gap-2.5">
+      <div className="px-4 pt-4 lg:px-8">
+        <div className="grid grid-cols-2 gap-2.5 lg:max-w-md">
           {(
             [
               { key: "active" as const, label: "Active", count: active.length },
@@ -185,9 +185,9 @@ export default function BookingsPage() {
         </div>
       </div>
 
-      <div className="px-4 pt-4">
+      <div className="px-4 pt-4 lg:px-8">
         {!bookings && !error && (
-          <div className="space-y-3.5">
+          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-40 animate-pulse-soft rounded-2xl border-2 border-ink bg-card shadow-nb" />
             ))}
@@ -229,7 +229,7 @@ export default function BookingsPage() {
         )}
 
         {bookings && !error && shown.length > 0 && (
-          <div className="space-y-3.5">
+          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
             {shown.map((booking) => (
               <BookingCard key={booking.id} booking={booking} />
             ))}

@@ -204,6 +204,8 @@ function toBookingView(db: MockDB, booking: MockBooking, user: User): Booking {
     description: booking.description,
     area: booking.area,
     address: addressVisible ? booking.address : null,
+    lat: addressVisible ? (booking.lat ?? null) : null,
+    lng: addressVisible ? (booking.lng ?? null) : null,
     scheduledDate: booking.scheduledDate,
     scheduledTime: booking.scheduledTime,
     customerBudget: booking.customerBudget,
@@ -624,6 +626,19 @@ export const mockApi: HustlaApi = {
       const seq = db.seq++;
       const now = nowIso();
       const area = payload.area?.trim() || worker.area;
+      let lat: number | null = null;
+      let lng: number | null = null;
+      const hasLat = payload.lat !== null && payload.lat !== undefined;
+      const hasLng = payload.lng !== null && payload.lng !== undefined;
+      if (hasLat || hasLng) {
+        lat = Number(payload.lat);
+        lng = Number(payload.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+          fail("The location pin is invalid. Drag the pin again or leave it off.");
+        }
+        lat = Math.round(lat * 1e6) / 1e6;
+        lng = Math.round(lng * 1e6) / 1e6;
+      }
       const booking: MockBooking = {
         id: `b_${seq}`,
         reference: `HST-${seq}`,
@@ -634,6 +649,8 @@ export const mockApi: HustlaApi = {
         description,
         area,
         address,
+        lat,
+        lng,
         scheduledDate: payload.scheduledDate,
         scheduledTime,
         customerBudget: budget,

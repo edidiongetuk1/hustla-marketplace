@@ -213,8 +213,8 @@ export default function WorkerDashboardPage() {
 
   return (
     <div>
-      <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
-        <Logo href={null} />
+      <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)] lg:px-8 lg:pt-6">
+        <Logo href={null} className="lg:hidden" />
         <div className="flex items-center gap-2">
           <Link
             href="/worker/profile"
@@ -233,7 +233,7 @@ export default function WorkerDashboardPage() {
         </div>
       </header>
 
-      <main className="px-4">
+      <main className="px-4 lg:px-8">
         <p className="text-sm font-bold text-muted">Hi {firstName}</p>
         <h1 className="mt-1 font-display text-3xl uppercase leading-[1.02] tracking-tight">
           Your{" "}
@@ -243,7 +243,8 @@ export default function WorkerDashboardPage() {
           </span>
         </h1>
 
-        <div className="mt-5 space-y-4">
+        <div className="mt-5 flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:items-start lg:gap-6">
+          <div className="space-y-4">
           {/* AVAILABILITY */}
           <Card className={cn("flex items-center gap-3 p-4", !workerProfile.available && "bg-line/50")}>
             <span
@@ -432,7 +433,9 @@ export default function WorkerDashboardPage() {
               <div className="font-display text-2xl leading-none">{stats.totalJobs}</div>
             </Card>
           </div>
+          </div>
 
+          <div className="space-y-4">
           {/* NEW REQUESTS */}
           <section>
             <div className="mb-2.5 flex items-center justify-between">
@@ -511,6 +514,7 @@ export default function WorkerDashboardPage() {
               </div>
             )}
           </section>
+          </div>
         </div>
       </main>
 

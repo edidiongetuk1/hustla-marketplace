@@ -23,6 +23,19 @@ Dev code is `123456` for any email address. Demo accounts: customer `ada@hustla.
 
 Workers add their payout bank account from **worker profile → Payout account** (`src/components/worker/payout-card.tsx`): the bank list comes from `GET /workers/banks`, the account number is verified server-side with the bank, and the saved account is shown masked. In mock mode the same contract runs in-browser (same 19-bank list, `0000000000` rejected as unverifiable); in live mode the API creates the Paystack subaccount so payments split automatically.
 
+## Maps and directions (no API key)
+
+All maps are Leaflet (`react-leaflet`) rendered inside the app — nothing opens an external map or navigation app.
+
+- **Tiles**: OpenStreetMap (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`), no key. Used by the worker search map (`src/components/map/worker-map.tsx`), the job map and the pin picker.
+- **Job map** (`src/components/map/job-map.tsx`): shown on a booking's detail page to the worker only after the booking is accepted (the API hides `lat`/`lng` until then). Destination is the customer's pin when set, otherwise the centre of the booking area. **Get directions from my location** asks for the browser's location and draws the driving route (distance + ETA) from the free OSRM demo router (`https://router.project-osrm.org/route/v1/driving/...`), drawn with two `Polyline`s. If routing fails it falls back to a straight-line distance (Haversine). If the browser denies location it explains why and keeps the map.
+- **Pin picker** (`src/components/map/location-picker.tsx`): on the booking form — tap the map or drag the "JOB HERE" pin, or tap **Use my current location** (geolocation) to place the optional exact job pin sent as `lat`/`lng`. It defaults to the centre of the booking area; **Reset to area centre** clears the pin.
+- OSRM's demo server is for light use. For heavy production traffic, self-host OSRM or swap the tile/routing URLs for a commercial provider — no code structure changes needed.
+
+## Responsive layout
+
+Mobile-first: below `lg` (1024px) pages use the original phone layout — sticky bottom tab bar (`BottomNav`), single column, safe-area padding, content capped at `max-w-xl`. From `lg` up, `AppShell` shows a sticky left sidebar (`SideNav`) instead of the bottom bar, content grows to `lg:max-w-6xl`, and pages switch to two-column / grid layouts (search form + info tiles, search results list + map side by side, booking detail left details / right payment + progress, worker dashboard stats + job lists, worker profile, worker public profile, account cards, booking form with a sticky submit column). `src/components/map/worker-map.tsx` uses a `ResizeObserver` so the map resizes and refits correctly when it is revealed from the hidden `display:none` column on mobile (list/map toggle).
+
 ## Scripts
 
 ```bash
@@ -39,7 +52,8 @@ npx tsc --noEmit
 src/
   app/          routes: landing, login, search, workers/[id], book/[workerId], bookings, pay/[reference],
                 worker (dashboard, onboarding, profile), account, privacy
-  components/   UI kit (neobrutalist), app shell, worker + booking components (payout-card.tsx = payout account form)
+  components/   UI kit (neobrutalist), app shell (BottomNav + desktop SideNav), worker + booking components
+                (payout-card.tsx = payout account form), map/ (worker-map.tsx, job-map.tsx + loader, location-picker.tsx + loader)
   lib/
     api/        http client, live.ts (real API), index.ts (picks mock or live)
     mock/       in-browser demo backend with the same contract

@@ -92,7 +92,7 @@ Login is by email + 6-digit code. The phone number is collected once at sign-up 
 - `GET /:id` → public worker profile with reviews (Verified only)
 
 ### Bookings (`/api/bookings`, auth required)
-- `POST /` `{ workerId, description, address, date, time, budget?, area? }` → 201 booking
+- `POST /` `{ workerId, description, address, date, time, budget?, area?, lat?, lng? }` → 201 booking. `lat`/`lng` are the optional job pin (both or neither; rounded to 6 decimals; invalid values → `400 VALIDATION`). The booking view returns `lat`/`lng` only when the address is visible (to the customer always, to the worker only after accepting) and `null` otherwise.
 - `GET /` → the viewer's bookings, newest first
 - `GET /:id`
 - `POST /:id/accept` `{ price }` (worker) → reveals address + customer phone to the worker
@@ -150,7 +150,7 @@ Swappable via env — each lives in `src/providers/`:
 
 - Verification stores the **result** only; the raw ID number is never written to disk, logs, or the database (the smoke tests check the SQLite files and the PostgreSQL rows for it).
 - ID document photos are uploaded with `purpose=id`, stored outside the publicly served directory, and deleted as soon as a decision is recorded (instant verification, demo approve, or admin approval/rejection). Until then they can only be viewed by an authenticated admin through `GET /api/admin/verifications/:id/document`.
-- A worker only sees a customer's address and phone after accepting the booking.
+- A worker only sees a customer's address, phone and job pin (`lat`/`lng`) after accepting the booking.
 - Locations are only the worker's service area; there is no background or live tracking.
 - Card details are handled entirely by Paystack; the server never sees them.
 - Bank details (bank, account number, account name, subaccount code) are stored for payouts and returned only to the worker who owns them — always with the account number masked (`••••••6789`). Public worker profiles and search results never include them, and the smoke tests assert that. Secrets (`PAYSTACK_SECRET_KEY`) stay in env vars, never in the database or the repo.
@@ -172,7 +172,7 @@ src/
   services/  views (API shapes), access (authz helpers)
   providers/ email, id-verification, payments, storage
   scripts/   smoke.ts, smoke-pg.ts, setup.ts, reset-db.ts
-db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is set)
+db/schema.sql  PostgreSQL 15+ DDL (applied automatically when DATABASE_URL is set; additive columns like bookings.lat/lng use idempotent ALTER TABLE ... IF NOT EXISTS, and SQLite adds them via ADDED_COLUMNS in src/db/connection.ts)
 ```
 
 ## Production checklist

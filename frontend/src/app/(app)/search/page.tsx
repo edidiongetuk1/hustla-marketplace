@@ -132,7 +132,7 @@ export default function SearchPage() {
 
   return (
     <div>
-      <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)]">
+      <header className="flex items-center justify-between px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)] lg:hidden">
         <Logo href={null} />
         {user && (
           <Link href="/account" aria-label="Your account">
@@ -141,7 +141,9 @@ export default function SearchPage() {
         )}
       </header>
 
-      <main className="px-4">
+      <main className="px-4 lg:px-8 lg:pt-8">
+        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start lg:gap-10">
+          <div>
         <p className="text-sm font-bold text-muted">Hi {firstName}</p>
         <h1 className="mt-1 font-display text-3xl uppercase leading-[1.02] tracking-tight">
           Who do you
@@ -149,12 +151,12 @@ export default function SearchPage() {
           need <span className="relative inline-block">today?<span className="absolute inset-x-[-3px] bottom-0.5 z-[-1] h-[42%] -rotate-1 bg-zest" /></span>
         </h1>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-6" noValidate>
+        <form onSubmit={handleSubmit} className="mt-6 space-y-6 lg:mt-8 lg:max-w-2xl" noValidate>
           <div>
             <span className="mb-2 block text-sm font-bold">
               Pick a trade<span className="text-danger"> *</span>
             </span>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
               {TRADES.map((trade) => {
                 const active = tradeId === trade.id;
                 return (
@@ -167,12 +169,12 @@ export default function SearchPage() {
                     }}
                     aria-pressed={active}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-xl border-2 border-ink p-2.5 text-left text-sm font-bold leading-tight transition-all",
+                      "flex items-center gap-2 rounded-xl border-2 border-ink p-2 text-left text-[13px] font-bold leading-tight transition-all sm:gap-2.5 sm:p-2.5 sm:text-sm",
                       active ? "-translate-y-0.5 bg-zest shadow-nb" : "bg-card shadow-nb-sm hover:bg-paper"
                     )}
                   >
                     <TradeTile icon={trade.icon} color={trade.color} size="sm" />
-                    <span className="min-w-0 flex-1">{trade.name}</span>
+                    <span className="min-w-0 flex-1 break-words">{trade.name}</span>
                     <span
                       className={cn(
                         "grid h-4 w-4 shrink-0 place-items-center rounded-full border-2 border-ink",
@@ -242,26 +244,30 @@ export default function SearchPage() {
             Find workers
           </Button>
         </form>
+          </div>
 
-        <div className="mt-8 grid grid-cols-3 gap-2.5">
-          {[
-            { icon: BadgeCheck, label: "ID-checked workers only", color: "bg-zest" },
-            { icon: CalendarCheck, label: "Book in minutes", color: "bg-sun" },
-            { icon: ShieldCheck, label: "Pay on completion", color: "bg-[#7dd3fc]" },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.label}
-                className="rounded-xl border-2 border-ink bg-card p-3 text-center shadow-nb-sm"
-              >
-                <span className={cn("mx-auto grid h-9 w-9 place-items-center rounded-lg border-2 border-ink", item.color)}>
-                  <Icon className="h-4.5 w-4.5" strokeWidth={2.5} />
-                </span>
-                <p className="mt-2 text-[11px] font-bold leading-tight">{item.label}</p>
-              </div>
-            );
-          })}
+          <aside className="mt-8 lg:sticky lg:top-8 lg:mt-16">
+            <div className="grid grid-cols-3 gap-2.5 lg:grid-cols-1 lg:gap-3.5">
+              {[
+                { icon: BadgeCheck, label: "ID-checked workers only", color: "bg-zest" },
+                { icon: CalendarCheck, label: "Book in minutes", color: "bg-sun" },
+                { icon: ShieldCheck, label: "Pay on completion", color: "bg-[#7dd3fc]" },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.label}
+                    className="rounded-xl border-2 border-ink bg-card p-3 text-center shadow-nb-sm lg:flex lg:items-center lg:gap-3 lg:p-4 lg:text-left"
+                  >
+                    <span className={cn("mx-auto grid h-9 w-9 shrink-0 place-items-center rounded-lg border-2 border-ink lg:mx-0", item.color)}>
+                      <Icon className="h-4.5 w-4.5" strokeWidth={2.5} />
+                    </span>
+                    <p className="mt-2 text-[11px] font-bold leading-tight lg:mt-0 lg:text-sm">{item.label}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
         </div>
       </main>
     </div>

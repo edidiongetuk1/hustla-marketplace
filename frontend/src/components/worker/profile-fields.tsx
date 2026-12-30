@@ -44,12 +44,12 @@ export function TradePicker({
             onClick={() => onChange(trade.id)}
             aria-pressed={active}
             className={cn(
-              "flex items-center gap-2.5 rounded-xl border-2 border-ink p-2.5 text-left text-sm font-bold leading-tight transition-all",
+              "flex items-center gap-2 rounded-xl border-2 border-ink p-2 text-left text-[13px] font-bold leading-tight transition-all sm:gap-2.5 sm:p-2.5 sm:text-sm",
               active ? "-translate-y-0.5 bg-zest shadow-nb" : "bg-card shadow-nb-sm hover:bg-paper"
             )}
           >
             <TradeTile icon={trade.icon} color={trade.color} size="sm" />
-            <span className="min-w-0 flex-1">{trade.name}</span>
+            <span className="min-w-0 flex-1 break-words">{trade.name}</span>
             <span
               className={cn(
                 "grid h-4 w-4 shrink-0 place-items-center rounded-full border-2 border-ink",

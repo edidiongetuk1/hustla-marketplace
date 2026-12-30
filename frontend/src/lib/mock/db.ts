@@ -42,6 +42,8 @@ export interface MockBooking {
   description: string;
   area: string;
   address: string;
+  lat?: number | null;
+  lng?: number | null;
   scheduledDate: string;
   scheduledTime: string;
   customerBudget: number | null;
@@ -616,6 +618,8 @@ export function createSeedDb(): MockDB {
         "Kitchen sink pipe is leaking under the cabinet. Water pools on the floor whenever the tap runs.",
       area: "Surulere",
       address: "14 Bode Thomas Street, Surulere, Lagos",
+      lat: 6.5005,
+      lng: 3.3587,
       scheduledDate: dateOnlyFromNow(-5),
       scheduledTime: "10:00",
       customerBudget: 12000,
@@ -638,6 +642,8 @@ export function createSeedDb(): MockDB {
         "Deep clean of a 2-bedroom flat before we move in. Kitchen, bathrooms and windows included.",
       area: "Lekki Phase 1",
       address: "7 Admiralty Way, Lekki Phase 1, Lagos",
+      lat: 6.4361,
+      lng: 3.4746,
       scheduledDate: dateOnlyFromNow(-12),
       scheduledTime: "09:00",
       customerBudget: 6000,
@@ -660,6 +666,8 @@ export function createSeedDb(): MockDB {
       description: "Bathroom tap is dripping constantly and the toilet flush is weak.",
       area: "Surulere",
       address: "14 Bode Thomas Street, Surulere, Lagos",
+      lat: 6.5005,
+      lng: 3.3587,
       scheduledDate: dateOnlyFromNow(1),
       scheduledTime: "14:00",
       customerBudget: 5000,
@@ -677,6 +685,8 @@ export function createSeedDb(): MockDB {
         "Two office shirts need taking in at the waist, plus sleeves shortened on one of them.",
       area: "Yaba",
       address: "12 Herbert Macaulay Way, Yaba, Lagos",
+      lat: 6.5095,
+      lng: 3.3711,
       scheduledDate: dateOnlyFromNow(2),
       scheduledTime: "11:00",
       customerBudget: 4000,
