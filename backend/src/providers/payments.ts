@@ -251,6 +251,9 @@ export class PaystackPaymentProvider implements PaymentProvider {
       ({ response, body } = await post(basePayload));
     }
     if (!response.ok || !body?.status || !body.data?.authorization_url) {
+      console.error(
+        `[payments] paystack initiate failed for ${input.reference}: HTTP ${response.status} ${body?.message ?? "no message"}`
+      );
       fail("We couldn't start your payment with Paystack. Please try again.", "PAYMENT_INIT_FAILED", 502);
     }
     return {
@@ -563,6 +566,9 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
       ({ response, body } = await post(basePayload));
     }
     if (!response.ok || body?.status !== "success" || !body.data?.link) {
+      console.error(
+        `[payments] flutterwave initiate failed for ${input.reference}: HTTP ${response.status} ${typeof body?.message === "string" ? body.message : "no message"}`
+      );
       fail("We couldn't start your payment with Flutterwave. Please try again.", "PAYMENT_INIT_FAILED", 502);
     }
     return { authorizationUrl: body.data.link, reference: input.reference, mock: false };
@@ -577,6 +583,9 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
       return { status: "pending" };
     }
     if (!ok || body?.status !== "success" || !body.data) {
+      console.error(
+        `[payments] flutterwave verify failed for ${reference}: HTTP ${status} ${typeof body?.message === "string" ? body.message : "no message"}`
+      );
       fail("We couldn't confirm your payment with Flutterwave. Please try again.", "PAYMENT_VERIFY_FAILED", 502);
     }
     const tx = body.data as { status?: unknown; tx_ref?: unknown; amount?: unknown; currency?: unknown };
