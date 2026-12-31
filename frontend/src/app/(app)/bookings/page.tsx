@@ -12,6 +12,7 @@ import { TopBar } from "@/components/ui/top-bar";
 import { api, errorMessage } from "@/lib/api";
 import { cn, formatCrewDate, formatNaira, formatTimeLabel } from "@/lib/format";
 import { AVATAR_COLORS } from "@/lib/trades";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import type { Booking, BookingStatus } from "@/lib/types";
 
 const ACTIVE_STATUSES: BookingStatus[] = ["REQUESTED", "ACCEPTED", "IN_PROGRESS", "COMPLETED", "DISPUTED"];
@@ -109,14 +110,16 @@ export default function BookingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"active" | "history">("active");
 
-  const load = useCallback(() => {
+  const load = useCallback((silent = false) => {
     api.bookings
       .list()
       .then((res) => {
         setBookings(res);
         setError(null);
       })
-      .catch((err) => setError(errorMessage(err)));
+      .catch((err) => {
+        if (!silent) setError(errorMessage(err));
+      });
   }, []);
 
   const retry = () => {
@@ -128,6 +131,9 @@ export default function BookingsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const refresh = useCallback(() => load(true), [load]);
+  useAutoRefresh(refresh);
 
   const active = (bookings ?? []).filter((b) => ACTIVE_STATUSES.includes(b.status));
   const history = (bookings ?? []).filter((b) => !ACTIVE_STATUSES.includes(b.status));

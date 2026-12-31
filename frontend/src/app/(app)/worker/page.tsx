@@ -33,6 +33,7 @@ import {
   timeAgo,
 } from "@/lib/format";
 import { AVATAR_COLORS } from "@/lib/trades";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import type { Booking, BookingStatus, WorkerMe } from "@/lib/types";
 
 function hashColor(name: string): string {
@@ -137,14 +138,16 @@ export default function WorkerDashboardPage() {
   const [demoBusy, setDemoBusy] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
 
-  const loadBookings = useCallback(() => {
+  const loadBookings = useCallback((silent = false) => {
     api.bookings
       .list()
       .then((res) => {
         setBookings(res);
         setBookingsError(null);
       })
-      .catch((err) => setBookingsError(errorMessage(err)));
+      .catch((err) => {
+        if (!silent) setBookingsError(errorMessage(err));
+      });
   }, []);
 
   useEffect(() => {
@@ -154,6 +157,16 @@ export default function WorkerDashboardPage() {
       .then((profile) => setWorkerProfile(profile))
       .catch(() => {});
   }, [loadBookings, setWorkerProfile]);
+
+  // Background refresh so new requests, payments and verification decisions show up without a reload.
+  const refresh = useCallback(() => {
+    loadBookings(true);
+    api.workers
+      .me()
+      .then((profile) => setWorkerProfile(profile))
+      .catch(() => {});
+  }, [loadBookings, setWorkerProfile]);
+  useAutoRefresh(refresh);
 
   if (!user || !workerProfile) {
     return (

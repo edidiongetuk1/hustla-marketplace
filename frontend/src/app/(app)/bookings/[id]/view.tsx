@@ -32,6 +32,7 @@ import { TopBar } from "@/components/ui/top-bar";
 import { VerifiedBadge } from "@/components/ui/verified-badge";
 import { api, errorMessage } from "@/lib/api";
 import { findArea } from "@/lib/areas";
+import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import {
   cn,
   formatCrewDate,
@@ -243,6 +244,20 @@ export function BookingDetailView({ id }: { id: string }) {
   useEffect(() => {
     load();
   }, [load, attempt]);
+
+  // Background refresh: the other participant's actions (accept, start, complete, pay) show up
+  // within seconds without the user reloading the page. Transient failures keep the last good view.
+  const refresh = useCallback(() => {
+    api.bookings
+      .get(id)
+      .then((res) => {
+        setBooking(res);
+        setLoadError(null);
+        if (res.status !== "COMPLETED") setPayOpen(false);
+      })
+      .catch(() => {});
+  }, [id]);
+  useAutoRefresh(refresh);
 
   const retry = () => {
     setLoading(true);
@@ -917,7 +932,7 @@ export function BookingDetailView({ id }: { id: string }) {
 
       {/* PAY SHEET */}
       <Sheet
-        open={payOpen}
+        open={payOpen && booking.status === "COMPLETED"}
         onClose={closeSheet}
         title="Choose how to pay"
         description={`Pay ${formatNaira(booking.agreedPrice)} securely for this job.`}
