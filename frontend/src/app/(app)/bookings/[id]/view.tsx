@@ -88,7 +88,7 @@ function heroCopy(b: Booking): { title: string; body: string; bg: string } {
       return {
         title: "Job in progress",
         body: worker
-          ? "Mark the job complete when you're done. The customer pays through Paystack right after."
+          ? "Mark the job complete when you're done. The customer pays online right after."
           : `${otherFirst} is working on your job. You can pay as soon as it's marked complete.`,
         bg: "bg-blush",
       };
@@ -101,7 +101,7 @@ function heroCopy(b: Booking): { title: string; body: string; bg: string } {
           }
         : {
             title: "Job complete — time to pay",
-            body: `${otherFirst} marked the job as complete. Pay securely with Paystack to finish up.`,
+            body: `${otherFirst} marked the job as complete. Pay securely to finish up.`,
             bg: "bg-zest",
           };
     case "PAID":
@@ -170,7 +170,7 @@ function buildTimeline(b: Booking): TimelineStep[] {
     steps.push({ label: "Reported for review", at: b.disputedAt });
     return steps;
   }
-  steps.push({ label: "Paid via Paystack", at: b.paidAt });
+  steps.push({ label: "Paid", at: b.paidAt });
   steps.push({ label: "Rated", at: b.ratedAt });
   return steps;
 }
@@ -526,7 +526,7 @@ export function BookingDetailView({ id }: { id: string }) {
                     icon={<CreditCard className="h-5 w-5" strokeWidth={2.6} />}
                     onClick={handlePay}
                   >
-                    Pay {formatNaira(booking.agreedPrice)} with Paystack
+                    Pay {formatNaira(booking.agreedPrice)} now
                   </Button>
                   <p className="flex items-start justify-center gap-1.5 text-center text-xs text-muted">
                     <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={2.4} />
@@ -766,8 +766,8 @@ export function BookingDetailView({ id }: { id: string }) {
                     </p>
                   ) : (
                     <p className="pt-1 text-xs text-muted">
-                      One payment, after the job is completed. Card details are handled by Paystack — Hustla never
-                      stores them.
+                      One payment, after the job is completed. Card details are handled by our payment provider —
+                      Hustla never stores them.
                     </p>
                   )}
                 </>

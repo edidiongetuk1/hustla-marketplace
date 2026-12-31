@@ -349,12 +349,14 @@ export interface WorkerRow {
   onboarding_complete: number;
   jobs_completed_base: number;
   suspended: number;
-  // Payout bank account + Paystack subaccount for automatic split payments (NULL until set up).
+  // Payout bank account + provider subaccount for automatic split payments (NULL until set up).
+  // subaccount_ref is the provider's extra update handle (Flutterwave's numeric id).
   bank_code: string | null;
   bank_name: string | null;
   account_number: string | null;
   account_name: string | null;
   subaccount_code: string | null;
+  subaccount_ref: string | null;
 }
 
 export interface BookingRow {

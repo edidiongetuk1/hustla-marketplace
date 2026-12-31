@@ -108,10 +108,11 @@ export function workersRouter(ctx: AppContext): Router {
   });
 
   // Payout bank account. The account number is verified against the provider (account name
-  // lookup) before we store it, and a Paystack subaccount is created or updated so every
+  // lookup) before we store it, and a provider subaccount is created or updated so every
   // payment for this worker splits automatically (worker payout + 10% Hustla commission).
   router.post("/me/payout", requireAuth(config, db), async (req, res) => {
-    const worker = await requireWorker(db, authed(req));
+    const user = authed(req);
+    const worker = await requireWorker(db, user);
     const body = bodyOf(req);
     const bankCode = str(body.bankCode).trim();
     if (!bankCode) fail("Choose your bank.");
@@ -128,21 +129,24 @@ export function workersRouter(ctx: AppContext): Router {
       bankCode,
       accountNumber,
       percentageCharge: COMMISSION_PERCENT,
+      phone: user.phone,
+      previousBankCode: worker.subaccount_code ? worker.bank_code : null,
     };
     let result = worker.subaccount_code
-      ? await ctx.payments.updateSubaccount(worker.subaccount_code, input)
+      ? await ctx.payments.updateSubaccount(worker.subaccount_code, worker.subaccount_ref, input)
       : null;
     if (!result) {
-      // First time, or the provider no longer knows the old subaccount (e.g. keys changed).
+      // First time, the provider no longer knows the old subaccount (e.g. keys changed), or
+      // the provider cannot move subaccounts to a different bank (Flutterwave).
       result = await ctx.payments.createSubaccount(input);
     }
     const accountName = result.accountName.trim() || resolved.accountName;
 
     await db.run(
       `UPDATE workers
-       SET bank_code = ?, bank_name = ?, account_number = ?, account_name = ?, subaccount_code = ?
+       SET bank_code = ?, bank_name = ?, account_number = ?, account_name = ?, subaccount_code = ?, subaccount_ref = ?
        WHERE id = ?`,
-      [bank.code, bank.name, accountNumber, accountName, result.subaccountCode, worker.id]
+      [bank.code, bank.name, accountNumber, accountName, result.subaccountCode, result.subaccountRef, worker.id]
     );
 
     res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));

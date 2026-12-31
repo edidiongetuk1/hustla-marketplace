@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 export type EmailProviderName = "console" | "brevo";
 export type IdVerificationProviderName = "manual" | "auto";
-export type PaymentProviderName = "mock" | "paystack";
+export type PaymentProviderName = "mock" | "paystack" | "flutterwave";
 export type StorageProviderName = "local" | "supabase";
 
 export interface Config {
@@ -48,6 +48,9 @@ export interface Config {
     provider: PaymentProviderName;
     paystackSecretKey: string;
     paystackBaseUrl: string;
+    flutterwaveSecretKey: string;
+    flutterwaveSecretHash: string;
+    flutterwaveBaseUrl: string;
   };
   allowDemoApprove: boolean;
   admin: {
@@ -119,10 +122,20 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   const devCode = overrides.otp?.devCode ?? devCodeRaw ?? (isProduction ? "" : "123456");
 
-  const paymentProvider = overrides.payments?.provider ?? (env("PAYMENT_PROVIDER") === "paystack" ? "paystack" : "mock");
+  const paymentProviderEnv = env("PAYMENT_PROVIDER");
+  const paymentProvider: PaymentProviderName =
+    overrides.payments?.provider ??
+    (paymentProviderEnv === "paystack" || paymentProviderEnv === "flutterwave" ? paymentProviderEnv : "mock");
   const paystackSecretKey = env("PAYSTACK_SECRET_KEY") ?? "";
   if (paymentProvider === "paystack" && !paystackSecretKey) {
     throw new Error("PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER=paystack.");
+  }
+  const flutterwaveSecretKey = env("FLUTTERWAVE_SECRET_KEY") ?? "";
+  const flutterwaveSecretHash = env("FLUTTERWAVE_SECRET_HASH") ?? "";
+  if (paymentProvider === "flutterwave" && (!flutterwaveSecretKey || !flutterwaveSecretHash)) {
+    throw new Error(
+      "FLUTTERWAVE_SECRET_KEY and FLUTTERWAVE_SECRET_HASH are required when PAYMENT_PROVIDER=flutterwave."
+    );
   }
 
   const idProvider = overrides.idVerification?.provider ?? (env("ID_VERIFY_PROVIDER") === "auto" ? "auto" : "manual");
@@ -191,6 +204,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       provider: paymentProvider,
       paystackSecretKey,
       paystackBaseUrl: stripTrailingSlash(env("PAYSTACK_BASE_URL") ?? "https://api.paystack.co"),
+      flutterwaveSecretKey,
+      flutterwaveSecretHash,
+      flutterwaveBaseUrl: stripTrailingSlash(env("FLUTTERWAVE_BASE_URL") ?? "https://api.flutterwave.com"),
       ...overrides.payments,
     },
     allowDemoApprove,

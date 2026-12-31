@@ -80,7 +80,7 @@ export async function createApp(config: Config = loadConfig()): Promise<HustlaAp
   app.use(
     express.json({
       limit: "1mb",
-      // Raw bytes are needed to verify provider webhook signatures (e.g. Paystack).
+      // Raw bytes are needed to verify provider webhook signatures (Paystack, Flutterwave).
       verify: (req, _res, buf) => {
         (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
       },

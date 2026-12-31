@@ -76,7 +76,7 @@ const STEPS = [
   {
     icon: Banknote,
     title: "Pay & rate",
-    body: "Pay securely through Paystack when the job is done, then rate each other.",
+    body: "Pay securely through Paystack or Flutterwave when the job is done, then rate each other.",
     color: "bg-blush",
   },
 ];
@@ -214,7 +214,7 @@ export default function LandingPage() {
                 <ShieldCheck className="h-4 w-4 text-ink" strokeWidth={2.6} /> ID-checked workers
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <Banknote className="h-4 w-4 text-ink" strokeWidth={2.6} /> Paystack payments
+                <Banknote className="h-4 w-4 text-ink" strokeWidth={2.6} /> Paystack or Flutterwave payments
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Clock className="h-4 w-4 text-ink" strokeWidth={2.6} /> Book in under 5 minutes

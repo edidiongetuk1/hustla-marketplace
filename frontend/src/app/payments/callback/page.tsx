@@ -14,7 +14,8 @@ function CallbackInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading } = useAuth();
-  const reference = searchParams.get("reference") || searchParams.get("trxref") || "";
+  // Paystack returns `reference`/`trxref`; Flutterwave returns `tx_ref` plus its own `transaction_id`.
+  const reference = searchParams.get("reference") || searchParams.get("trxref") || searchParams.get("tx_ref") || "";
   const missingRef = !reference;
 
   const [error, setError] = useState<string | null>(null);

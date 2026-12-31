@@ -313,7 +313,7 @@ export function BookingFormView({ workerId }: { workerId: string }) {
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.6} />
             <span>
               <span className="font-bold">You pay after the job is done.</span> {firstName} accepts or
-              suggests a price first. You only pay through Paystack once the work is completed.
+              suggests a price first. You only pay online once the work is completed.
             </span>
           </div>
           <div className="flex items-start gap-2.5 text-sm">

@@ -25,6 +25,7 @@ const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "workers", column: "account_number", ddl: "account_number TEXT" },
   { table: "workers", column: "account_name", ddl: "account_name TEXT" },
   { table: "workers", column: "subaccount_code", ddl: "subaccount_code TEXT" },
+  { table: "workers", column: "subaccount_ref", ddl: "subaccount_ref TEXT" },
   { table: "bookings", column: "lat", ddl: "lat REAL" },
   { table: "bookings", column: "lng", ddl: "lng REAL" },
 ];

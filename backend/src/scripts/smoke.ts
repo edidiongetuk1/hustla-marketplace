@@ -1,6 +1,6 @@
 // End-to-end API smoke test. Boots the server on a throwaway database + upload directory
 // and walks the full Hustla contract: waitlist, OTP auth, signup, search, booking
-// lifecycle, mock + Paystack payments (signed webhooks, callback verify), two-sided
+// lifecycle, mock + Paystack + Flutterwave payments (signed webhooks, callback verify), two-sided
 // ratings, onboarding, ID verification, uploads, privacy rules and the admin
 // back-office (login, stats, verification review, disputes, worker suspension,
 // bookings, payments ledger). Run with: pnpm smoke
@@ -1424,7 +1424,14 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       ? { databaseUrl: "", databasePath: path.join(tmpDir, "paystack-smoke.db") }
       : {}),
     uploadDir: path.join(tmpDir, "paystack", "uploads"),
-    payments: { provider: "paystack", paystackSecretKey: PAYSTACK_SECRET, paystackBaseUrl: fakeBase },
+    payments: {
+      provider: "paystack",
+      paystackSecretKey: PAYSTACK_SECRET,
+      paystackBaseUrl: fakeBase,
+      flutterwaveSecretKey: "",
+      flutterwaveSecretHash: "",
+      flutterwaveBaseUrl: "",
+    },
   };
   const paystackApp = await createApp(paystackConfig);
   const paystackServer = paystackApp.app.listen(0);
@@ -1605,7 +1612,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     // --- Payouts: banks, account resolution, subaccount create/update + split payments ---
     // Shared PostgreSQL runs keep the mock-mode payout saved earlier, so start from a clean slate.
     await paystackApp.ctx.db.run(
-      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL, subaccount_ref = NULL
        WHERE id = ?`,
       ["w1"]
     );
@@ -1749,6 +1756,604 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       // ignore
     }
     await new Promise<void>((resolve) => fakePaystack.close(() => resolve()));
+  }
+
+  // --- Flutterwave live path: real provider client + verif-hash webhooks + split payouts ---
+  const FLW_SECRET = "FLWSECK_TEST-smoke-flutterwave-secret";
+  const FLW_HASH = "smoke-flutterwave-hash-9f3a";
+  const flutterwaveState = {
+    initPayloads: [] as Array<Record<string, any>>,
+    initialized: new Map<string, number>(),
+    verifyStatus: "successful" as "successful" | "failed" | "pending",
+    verifyAmountOverride: null as number | null,
+    bankCalls: 0,
+    subaccountCreates: [] as Array<Record<string, any>>,
+    subaccountUpdates: [] as Array<{ id: string; payload: Record<string, any> }>,
+    subaccountListCalls: 0,
+    subaccountIds: new Map<number, string>(),
+    existingSubaccount: null as
+      | { id: number; subaccount_id: string; account_bank: string; account_number: string; full_name: string }
+      | null,
+    nextSubaccount: 0,
+    putNotFound: false,
+  };
+  const fakeFlutterwave = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const send = (payload: unknown, status = 200): void => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      const readBody = (): Record<string, any> => JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (req.headers.authorization !== `Bearer ${FLW_SECRET}`) {
+        send({ status: "error", message: "Invalid authorization key" }, 401);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v3/payments") {
+        const payload = readBody();
+        flutterwaveState.initPayloads.push(payload);
+        const split = Array.isArray(payload.subaccounts) ? payload.subaccounts[0] : null;
+        if (split?.id === "RS_bad") {
+          send({ status: "error", message: "Subaccount not found" }, 400);
+          return;
+        }
+        flutterwaveState.initialized.set(payload.tx_ref, payload.amount);
+        send({
+          status: "success",
+          message: "Hosted Link",
+          data: { link: `https://checkout.flutterwave.test/${payload.tx_ref}` },
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v3/transactions/verify_by_reference") {
+        const txRef = url.searchParams.get("tx_ref") ?? "";
+        if (!flutterwaveState.initialized.has(txRef)) {
+          send({ status: "error", message: `No transaction was found for this id - ${txRef}` }, 404);
+          return;
+        }
+        send({
+          status: "success",
+          message: "Transaction fetched successfully",
+          data: {
+            status: flutterwaveState.verifyStatus,
+            tx_ref: txRef,
+            amount: flutterwaveState.verifyAmountOverride ?? flutterwaveState.initialized.get(txRef),
+            currency: "NGN",
+          },
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v3/banks/NG") {
+        flutterwaveState.bankCalls += 1;
+        send({
+          status: "success",
+          message: "Banks fetched successfully",
+          data: [
+            { id: 1, code: "057", name: "Zenith Bank", active: true },
+            { id: 2, code: "044", name: "Access Bank", active: true },
+            { id: 3, code: "044", name: "Access Bank", active: true },
+            { id: 4, code: "011", name: "First Bank", active: true },
+            { id: 5, code: "900", name: "Defunct Bank", active: false },
+            { id: 6, code: "901", name: "Deleted MFB", is_deleted: true },
+          ],
+        });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v3/accounts/resolve") {
+        const payload = readBody() as { account_number?: string; account_bank?: string };
+        if (payload.account_number === "0000000000" || payload.account_bank === "000") {
+          send({ status: "error", message: "Account not found" }, 400);
+          return;
+        }
+        send({
+          status: "success",
+          message: "Account details fetched",
+          data: { account_number: payload.account_number, account_name: "EMEKA OKAFOR" },
+        });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/v3/subaccounts") {
+        const payload = readBody();
+        flutterwaveState.subaccountCreates.push(payload);
+        const existing = flutterwaveState.existingSubaccount;
+        if (
+          existing &&
+          existing.account_bank === payload.account_bank &&
+          existing.account_number === payload.account_number
+        ) {
+          send({ status: "error", message: "A subaccount with the account number and bank already exists" }, 400);
+          return;
+        }
+        flutterwaveState.nextSubaccount += 1;
+        const n = flutterwaveState.nextSubaccount;
+        flutterwaveState.subaccountIds.set(100 + n, `RS_flw_created_${n}`);
+        send({
+          status: "success",
+          message: "Subaccount created",
+          data: {
+            id: 100 + n,
+            subaccount_id: `RS_flw_created_${n}`,
+            account_number: payload.account_number,
+            account_bank: payload.account_bank,
+            full_name: "EMEKA OKAFOR",
+            business_name: payload.business_name,
+          },
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v3/subaccounts") {
+        flutterwaveState.subaccountListCalls += 1;
+        const bank = url.searchParams.get("account_bank") ?? "";
+        const account = url.searchParams.get("account_number") ?? "";
+        const existing = flutterwaveState.existingSubaccount;
+        const rows: Array<Record<string, unknown>> = [
+          { id: 777, subaccount_id: "RS_flw_other", account_bank: "057", account_number: "0000000000", full_name: "SOMEONE ELSE" },
+        ];
+        if (existing && existing.account_bank === bank && existing.account_number === account) {
+          rows.push({ ...existing });
+        }
+        send({ status: "success", message: "Subaccounts fetched", data: rows });
+        return;
+      }
+      const subMatch = /^\/v3\/subaccounts\/(.+)$/.exec(url.pathname);
+      if (req.method === "PUT" && subMatch) {
+        const id = decodeURIComponent(subMatch[1]);
+        const payload = readBody();
+        if (flutterwaveState.putNotFound || id === "999") {
+          send({ status: "error", message: "Subaccount not found" }, 404);
+          return;
+        }
+        flutterwaveState.subaccountUpdates.push({ id, payload });
+        send({
+          status: "success",
+          message: "Subaccount updated",
+          data: {
+            id: Number(id),
+            subaccount_id: flutterwaveState.subaccountIds.get(Number(id)) ?? flutterwaveState.existingSubaccount?.subaccount_id ?? `RS_flw_${id}`,
+            full_name: "EMEKA OKAFOR",
+            account_number: payload.account_number,
+          },
+        });
+        return;
+      }
+      send({ status: "error", message: "Not found" }, 404);
+    });
+  });
+
+  await new Promise<void>((resolve) => fakeFlutterwave.listen(0, "127.0.0.1", resolve));
+  const flwFakeBase = `http://127.0.0.1:${(fakeFlutterwave.address() as AddressInfo).port}`;
+  const flutterwaveConfig: Config = {
+    ...config,
+    port: 0,
+    ...(ctx.db.dialect === "sqlite"
+      ? { databaseUrl: "", databasePath: path.join(tmpDir, "flutterwave-smoke.db") }
+      : {}),
+    uploadDir: path.join(tmpDir, "flutterwave", "uploads"),
+    payments: {
+      provider: "flutterwave",
+      paystackSecretKey: "",
+      paystackBaseUrl: "",
+      flutterwaveSecretKey: FLW_SECRET,
+      flutterwaveSecretHash: FLW_HASH,
+      flutterwaveBaseUrl: flwFakeBase,
+    },
+  };
+  const flutterwaveApp = await createApp(flutterwaveConfig);
+  const flutterwaveServer = flutterwaveApp.app.listen(0);
+  if (!flutterwaveServer.listening) {
+    await new Promise<void>((resolve) => flutterwaveServer.once("listening", resolve));
+  }
+  const flwApiBase = `http://127.0.0.1:${(flutterwaveServer.address() as AddressInfo).port}`;
+
+  try {
+    const flwHealth = await api("GET", "/api/health", { base: flwApiBase });
+    assert.equal(flwHealth.status, 200);
+    assert.equal(flwHealth.body.providers.payments, "flutterwave");
+
+    const flwCustomer = await login("ada@hustla.test", flwApiBase);
+    const flwWorker = await login("emeka@hustla.test", flwApiBase);
+    const makeCompleted = async (description: string, price: number): Promise<string> => {
+      const createdRes = await api("POST", "/api/bookings", {
+        base: flwApiBase,
+        token: flwCustomer,
+        body: {
+          workerId: "w1",
+          description,
+          address: "14 Bode Thomas Street, Surulere, Lagos",
+          area: "Surulere",
+          scheduledDate: dateFromNow(2),
+          scheduledTime: "11:00",
+          budget: price,
+        },
+      });
+      assert.equal(createdRes.status, 201, JSON.stringify(createdRes.body));
+      const id = createdRes.body.id as string;
+      const accepted = await api("POST", `/api/bookings/${id}/accept`, {
+        base: flwApiBase,
+        token: flwWorker,
+        body: { price },
+      });
+      assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+      assert.equal((await api("POST", `/api/bookings/${id}/start`, { base: flwApiBase, token: flwWorker })).status, 200);
+      assert.equal((await api("POST", `/api/bookings/${id}/complete`, { base: flwApiBase, token: flwWorker })).status, 200);
+      return id;
+    };
+    const postFlwWebhook = async (body: string, hash: string | null): Promise<ApiResponse> => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (hash) headers["verif-hash"] = hash;
+      const res = await fetch(`${flwApiBase}/api/payments/webhook`, { method: "POST", headers, body });
+      const text = await res.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = text;
+      }
+      return { status: res.status, body: parsed };
+    };
+
+    // Shared PostgreSQL runs keep the Paystack-mode payout saved earlier; start clean.
+    await flutterwaveApp.ctx.db.run(
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL, subaccount_ref = NULL
+       WHERE id = ?`,
+      ["w1"]
+    );
+
+    const flwBooking1 = await makeCompleted("Unclog the kitchen sink and replace the trap seal.", 15000);
+    const flwInit1 = await api("POST", "/api/payments/initiate", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { bookingId: flwBooking1 },
+    });
+    assert.equal(flwInit1.status, 200, JSON.stringify(flwInit1.body));
+    assert.equal(flwInit1.body.mock, false);
+    assert.equal(flwInit1.body.authorizationUrl, `https://checkout.flutterwave.test/${flwInit1.body.reference}`);
+    const flwInitPayload1 = flutterwaveState.initPayloads[flutterwaveState.initPayloads.length - 1];
+    assert.equal(flwInitPayload1.tx_ref, flwInit1.body.reference);
+    assert.equal(flwInitPayload1.amount, 15000, "Flutterwave amount is in naira, not kobo");
+    assert.equal(flwInitPayload1.currency, "NGN");
+    assert.equal(flwInitPayload1.redirect_url, "http://localhost:3000/payments/callback");
+    assert.equal(flwInitPayload1.customer.email, "ada@hustla.test");
+    assert.ok(!("subaccounts" in flwInitPayload1), "no subaccount yet: unsplit payment");
+
+    const flwSuccessBody = JSON.stringify({
+      event: "charge.completed",
+      data: { id: 88123, tx_ref: flwInit1.body.reference, status: "successful", amount: 15000, currency: "NGN" },
+    });
+    expectError(await postFlwWebhook(flwSuccessBody, null), 401, "INVALID_SIGNATURE");
+    expectError(await postFlwWebhook(flwSuccessBody, "wrong-hash"), 401, "INVALID_SIGNATURE");
+    expectError(await postFlwWebhook(flwSuccessBody, `${FLW_HASH}x`), 401, "INVALID_SIGNATURE");
+
+    const flwHooked = await postFlwWebhook(flwSuccessBody, FLW_HASH);
+    assert.equal(flwHooked.status, 200, JSON.stringify(flwHooked.body));
+    assert.deepEqual(flwHooked.body, { received: true });
+    const flwAfterHook = await api("GET", `/api/bookings/${flwBooking1}`, { base: flwApiBase, token: flwCustomer });
+    assert.equal(flwAfterHook.status, 200);
+    assert.equal(flwAfterHook.body.status, "PAID");
+    assert.equal(flwAfterHook.body.paymentReference, flwInit1.body.reference);
+    const flwHookedRow = await flutterwaveApp.ctx.db.get<{ status: string; provider: string; paid_at: string | null }>(
+      "SELECT status, provider, paid_at FROM payments WHERE reference = ?",
+      [flwInit1.body.reference]
+    );
+    assert.equal(flwHookedRow?.status, "paid");
+    assert.equal(flwHookedRow?.provider, "flutterwave");
+    assert.ok(flwHookedRow?.paid_at);
+
+    // Webhooks are retried: replay is a no-op; the browser callback verify agrees.
+    const flwReplay = await postFlwWebhook(flwSuccessBody, FLW_HASH);
+    assert.equal(flwReplay.status, 200);
+    const flwBooking1Payments = await flutterwaveApp.ctx.db.all<{ status: string }>(
+      "SELECT status FROM payments WHERE booking_id = ?",
+      [flwBooking1]
+    );
+    assert.deepEqual(flwBooking1Payments.map((row) => row.status), ["paid"]);
+    const flwVerifyAfterHook = await api("POST", "/api/payments/verify", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { reference: flwInit1.body.reference },
+    });
+    assert.equal(flwVerifyAfterHook.status, 200, JSON.stringify(flwVerifyAfterHook.body));
+    assert.equal(flwVerifyAfterHook.body.status, "PAID");
+    ok("Flutterwave webhook: verif-hash checked, charge.completed marks PAID, replays idempotent, /verify agrees");
+
+    const flwBooking2 = await makeCompleted("Replace the hallway light switch and dimmer.", 12000);
+    const flwInit2 = await api("POST", "/api/payments/initiate", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { bookingId: flwBooking2 },
+    });
+    assert.equal(flwInit2.status, 200, JSON.stringify(flwInit2.body));
+    assert.notEqual(flwInit2.body.reference, flwInit1.body.reference);
+
+    const flwShortBody = JSON.stringify({
+      event: "charge.completed",
+      data: { status: "successful", tx_ref: flwInit2.body.reference, amount: 120, currency: "NGN" },
+    });
+    assert.equal((await postFlwWebhook(flwShortBody, FLW_HASH)).status, 200);
+    const flwStillCompleted = await api("GET", `/api/bookings/${flwBooking2}`, { base: flwApiBase, token: flwCustomer });
+    assert.equal(flwStillCompleted.body.status, "COMPLETED", "amount mismatch must not mark the booking paid");
+
+    const flwIgnoredBody = JSON.stringify({
+      event: "transfer.completed",
+      data: { status: "successful", tx_ref: flwInit2.body.reference, amount: 12000, currency: "NGN" },
+    });
+    assert.equal((await postFlwWebhook(flwIgnoredBody, FLW_HASH)).status, 200);
+    const flwRowStillPending = await flutterwaveApp.ctx.db.get<{ status: string }>(
+      "SELECT status FROM payments WHERE reference = ?",
+      [flwInit2.body.reference]
+    );
+    assert.equal(flwRowStillPending?.status, "pending", "events other than charge.completed are ignored");
+
+    const flwFailedBody = JSON.stringify({
+      event: "charge.completed",
+      data: { status: "failed", tx_ref: flwInit2.body.reference, amount: 12000, currency: "NGN" },
+    });
+    assert.equal((await postFlwWebhook(flwFailedBody, FLW_HASH)).status, 200);
+    const flwFailedRow = await flutterwaveApp.ctx.db.get<{ status: string }>(
+      "SELECT status FROM payments WHERE reference = ?",
+      [flwInit2.body.reference]
+    );
+    assert.equal(flwFailedRow?.status, "failed");
+    ok("Flutterwave webhook: amount mismatch ignored, other events ignored, failed charge marks payment failed");
+
+    // Browser callback path: fresh attempt, verify says successful -> PAID. Pending statuses
+    // (including a checkout that never reached Flutterwave) stay PAYMENT_PENDING.
+    const flwInit3 = await api("POST", "/api/payments/initiate", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { bookingId: flwBooking2 },
+    });
+    assert.equal(flwInit3.status, 200, JSON.stringify(flwInit3.body));
+    assert.notEqual(flwInit3.body.reference, flwInit2.body.reference, "new attempt gets a fresh reference");
+    flutterwaveState.verifyStatus = "pending";
+    expectError(
+      await api("POST", "/api/payments/verify", {
+        base: flwApiBase,
+        token: flwCustomer,
+        body: { reference: flwInit3.body.reference },
+      }),
+      409,
+      "PAYMENT_PENDING"
+    );
+    flutterwaveState.verifyStatus = "successful";
+    flutterwaveState.initialized.delete(flwInit3.body.reference);
+    expectError(
+      await api("POST", "/api/payments/verify", {
+        base: flwApiBase,
+        token: flwCustomer,
+        body: { reference: flwInit3.body.reference },
+      }),
+      409,
+      "PAYMENT_PENDING"
+    );
+    flutterwaveState.initialized.set(flwInit3.body.reference, 12000);
+    const flwVerified = await api("POST", "/api/payments/verify", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { reference: flwInit3.body.reference },
+    });
+    assert.equal(flwVerified.status, 200, JSON.stringify(flwVerified.body));
+    assert.equal(flwVerified.body.status, "PAID");
+    assert.equal(flwVerified.body.paymentReference, flwInit3.body.reference);
+
+    // Verify amount mismatch is rejected as failed.
+    const flwBooking3 = await makeCompleted("Fit a new shower mixer and check the water pressure.", 7000);
+    const flwInit4 = await api("POST", "/api/payments/initiate", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { bookingId: flwBooking3 },
+    });
+    assert.equal(flwInit4.status, 200, JSON.stringify(flwInit4.body));
+    flutterwaveState.verifyAmountOverride = 100;
+    expectError(
+      await api("POST", "/api/payments/verify", {
+        base: flwApiBase,
+        token: flwCustomer,
+        body: { reference: flwInit4.body.reference },
+      }),
+      409,
+      "PAYMENT_FAILED"
+    );
+    flutterwaveState.verifyAmountOverride = null;
+    ok("Flutterwave checkout: initiate -> callback verify -> PAID; pending and wrong amount handled");
+
+    // --- Payouts: banks, account resolution, subaccounts + split payments ---
+    await flutterwaveApp.ctx.db.run(
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL, subaccount_ref = NULL
+       WHERE id = ?`,
+      ["w1"]
+    );
+    const flwWorkerRow = (await flutterwaveApp.ctx.db.get<any>("SELECT name FROM workers WHERE id = ?", ["w1"]))!;
+    const flwWorkerName = flwWorkerRow.name as string;
+    const flwBanks = await api("GET", "/api/workers/banks", { base: flwApiBase, token: flwWorker });
+    assert.equal(flwBanks.status, 200, JSON.stringify(flwBanks.body));
+    assert.deepEqual(
+      flwBanks.body.banks,
+      [
+        { code: "044", name: "Access Bank" },
+        { code: "011", name: "First Bank" },
+        { code: "057", name: "Zenith Bank" },
+      ],
+      "inactive/deleted banks dropped, duplicates removed, sorted by name"
+    );
+    assert.equal(flutterwaveState.bankCalls, 1);
+    assert.equal((await api("GET", "/api/workers/banks", { base: flwApiBase, token: flwWorker })).status, 200);
+    assert.equal(flutterwaveState.bankCalls, 1, "bank list is cached");
+    expectError(
+      await api("POST", "/api/workers/me/payout", {
+        base: flwApiBase,
+        token: flwWorker,
+        body: { bankCode: "057", accountNumber: "0000000000" },
+      }),
+      422,
+      "PAYOUT_ACCOUNT_INVALID"
+    );
+    assert.equal(
+      (await flutterwaveApp.ctx.db.get<any>("SELECT subaccount_code FROM workers WHERE id = ?", ["w1"])).subaccount_code,
+      null,
+      "a rejected account must not be stored"
+    );
+
+    const flwPayout = await api("POST", "/api/workers/me/payout", {
+      base: flwApiBase,
+      token: flwWorker,
+      body: { bankCode: "057", accountNumber: "0123456789" },
+    });
+    assert.equal(flwPayout.status, 200, JSON.stringify(flwPayout.body));
+    assert.deepEqual(flwPayout.body.payout, {
+      bankCode: "057",
+      bankName: "Zenith Bank",
+      accountName: "EMEKA OKAFOR",
+      accountNumberMasked: "••••••6789",
+      ready: true,
+    });
+    assert.equal(flutterwaveState.subaccountCreates.length, 1);
+    assert.deepEqual(flutterwaveState.subaccountCreates[0], {
+      account_bank: "057",
+      account_number: "0123456789",
+      business_name: flwWorkerName,
+      business_mobile: "08031110001",
+      country: "NG",
+      split_type: "percentage",
+      split_value: 0.1,
+    });
+    const flwRowAfter = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(flwRowAfter.subaccount_code, "RS_flw_created_1");
+    assert.equal(flwRowAfter.subaccount_ref, "101");
+    ok("Flutterwave payout setup: banks cached + filtered, bad account 422, subaccount created with worker mobile + ref");
+
+    // Split payment: the charge goes out split to the worker's subaccount with a flat charge
+    // so the Hustla account keeps exactly the recorded commission.
+    const flwBooking4 = await makeCompleted("Replace the kitchen tap washer and tighten the mixer.", 15000);
+    const flwInit5 = await api("POST", "/api/payments/initiate", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { bookingId: flwBooking4 },
+    });
+    assert.equal(flwInit5.status, 200, JSON.stringify(flwInit5.body));
+    const flwSplitPayload = flutterwaveState.initPayloads[flutterwaveState.initPayloads.length - 1];
+    assert.equal(flwSplitPayload.tx_ref, flwInit5.body.reference);
+    assert.equal(flwSplitPayload.amount, 15000);
+    assert.deepEqual(
+      flwSplitPayload.subaccounts,
+      [{ id: "RS_flw_created_1", transaction_charge_type: "flat", transaction_charge: 1500 }],
+      "Hustla keeps exactly the recorded 10% commission (naira) as a flat transaction charge"
+    );
+    const flwSplitSuccess = JSON.stringify({
+      event: "charge.completed",
+      data: { status: "successful", tx_ref: flwInit5.body.reference, amount: 15000, currency: "NGN" },
+    });
+    assert.equal((await postFlwWebhook(flwSplitSuccess, FLW_HASH)).status, 200);
+    const flwSplitBooking = await api("GET", `/api/bookings/${flwBooking4}`, { base: flwApiBase, token: flwCustomer });
+    assert.equal(flwSplitBooking.body.status, "PAID");
+    const flwSplitRow = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM payments WHERE reference = ?", [
+      flwInit5.body.reference,
+    ]))!;
+    assert.equal(flwSplitRow.commission, 1500);
+    assert.equal(flwSplitRow.payout, 13500);
+
+    // Same bank again: PUT the subaccount by its numeric id instead of creating a new one.
+    const flwUpdated = await api("POST", "/api/workers/me/payout", {
+      base: flwApiBase,
+      token: flwWorker,
+      body: { bankCode: "057", accountNumber: "0123456780" },
+    });
+    assert.equal(flwUpdated.status, 200, JSON.stringify(flwUpdated.body));
+    assert.equal(flwUpdated.body.payout.accountNumberMasked, "••••••6780");
+    assert.equal(flutterwaveState.subaccountUpdates.length, 1);
+    assert.equal(flutterwaveState.subaccountUpdates[0].id, "101");
+    assert.deepEqual(flutterwaveState.subaccountUpdates[0].payload, {
+      business_name: flwWorkerName,
+      account_number: "0123456780",
+      split_type: "percentage",
+      split_value: 0.1,
+    });
+    assert.equal(flutterwaveState.subaccountCreates.length, 1, "an update must not create a second subaccount");
+    const flwRowUpdated = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(flwRowUpdated.subaccount_code, "RS_flw_created_1");
+    assert.equal(flwRowUpdated.subaccount_ref, "101");
+
+    // Flutterwave cannot move a subaccount to another bank: changing banks recreates it.
+    const flwBankChange = await api("POST", "/api/workers/me/payout", {
+      base: flwApiBase,
+      token: flwWorker,
+      body: { bankCode: "011", accountNumber: "9876543210" },
+    });
+    assert.equal(flwBankChange.status, 200, JSON.stringify(flwBankChange.body));
+    assert.equal(flwBankChange.body.payout.bankName, "First Bank");
+    assert.equal(flutterwaveState.subaccountUpdates.length, 1, "cross-bank change must not PUT the old subaccount");
+    assert.equal(flutterwaveState.subaccountCreates.length, 2);
+    const flwRowBankChange = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(flwRowBankChange.subaccount_code, "RS_flw_created_2");
+    assert.equal(flwRowBankChange.subaccount_ref, "102");
+    ok("Flutterwave split payment: flat subaccount split, same-bank update PUTs numeric id, bank change recreates");
+
+    // Duplicate account (one subaccount per bank + account number): reuse the existing one.
+    flutterwaveState.existingSubaccount = {
+      id: 555,
+      subaccount_id: "RS_flw_existing_555",
+      account_bank: "044",
+      account_number: "0123456789",
+      full_name: "EMEKA OKAFOR",
+    };
+    const flwReused = await api("POST", "/api/workers/me/payout", {
+      base: flwApiBase,
+      token: flwWorker,
+      body: { bankCode: "044", accountNumber: "0123456789" },
+    });
+    assert.equal(flwReused.status, 200, JSON.stringify(flwReused.body));
+    assert.equal(flwReused.body.payout.bankName, "Access Bank");
+    assert.equal(flutterwaveState.subaccountListCalls, 1, "duplicate create falls back to the subaccount list");
+    const flwRowReused = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(flwRowReused.subaccount_code, "RS_flw_existing_555");
+    assert.equal(flwRowReused.subaccount_ref, "555");
+    flutterwaveState.existingSubaccount = null;
+
+    // Subaccount the provider forgot (404 on update) is recreated.
+    flutterwaveState.putNotFound = true;
+    const flwRecreated = await api("POST", "/api/workers/me/payout", {
+      base: flwApiBase,
+      token: flwWorker,
+      body: { bankCode: "044", accountNumber: "1111111111" },
+    });
+    flutterwaveState.putNotFound = false;
+    assert.equal(flwRecreated.status, 200, JSON.stringify(flwRecreated.body));
+    assert.equal(flutterwaveState.subaccountCreates.length, 4, "missing subaccount is recreated");
+    const flwRowRecreated = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    assert.equal(flwRowRecreated.subaccount_code, "RS_flw_created_3");
+    assert.equal(flwRowRecreated.subaccount_ref, "103");
+
+    // A stale subaccount on a fresh init (e.g. after switching Flutterwave keys or coming from
+    // Paystack) falls back to an unsplit payment so the customer is never blocked.
+    await flutterwaveApp.ctx.db.run("UPDATE workers SET subaccount_code = 'RS_bad', subaccount_ref = '999' WHERE id = ?", [
+      "w1",
+    ]);
+    const flwBooking5 = await makeCompleted("Unblock the outside drain and test the flow.", 8000);
+    const flwInitsBefore = flutterwaveState.initPayloads.length;
+    const flwInit6 = await api("POST", "/api/payments/initiate", {
+      base: flwApiBase,
+      token: flwCustomer,
+      body: { bookingId: flwBooking5 },
+    });
+    assert.equal(flwInit6.status, 200, JSON.stringify(flwInit6.body));
+    const flwFallbackAttempts = flutterwaveState.initPayloads.slice(flwInitsBefore);
+    assert.equal(flwFallbackAttempts.length, 2, "stale subaccount is rejected once, then retried unsplit");
+    assert.deepEqual(flwFallbackAttempts[0].subaccounts, [
+      { id: "RS_bad", transaction_charge_type: "flat", transaction_charge: 800 },
+    ]);
+    assert.ok(!("subaccounts" in flwFallbackAttempts[1]), "fallback payment is unsplit");
+    assert.equal(flwFallbackAttempts[1].amount, 8000);
+    ok("Flutterwave subaccount recovery: duplicate reused, missing recreated, stale falls back to unsplit");
+  } finally {
+    flutterwaveServer.close();
+    try {
+      await flutterwaveApp.ctx.db.close();
+    } catch {
+      // ignore
+    }
+    await new Promise<void>((resolve) => fakeFlutterwave.close(() => resolve()));
   }
 
   console.log(`\nAll ${step} smoke checks passed.`);

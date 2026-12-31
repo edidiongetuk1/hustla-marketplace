@@ -22,7 +22,7 @@ const SECTIONS = [
   },
   {
     title: "Payments",
-    body: "Card and bank details are handled by Paystack and are never stored by Hustla. Hustla only keeps the payment reference and the commission split for each paid job.",
+    body: "Card and bank details are handled by our payment provider (Paystack or Flutterwave) and are never stored by Hustla. Hustla only keeps the payment reference and the commission split for each paid job.",
   },
   {
     title: "Security",

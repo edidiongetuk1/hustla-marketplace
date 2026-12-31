@@ -15,13 +15,16 @@ export function paymentsRouter(ctx: AppContext): Router {
   const { db, config } = ctx;
 
   // Provider webhook: the authoritative confirmation, so a charge still settles when the
-  // customer closes the browser before the callback page calls /verify. Paystack has no
-  // bearer token here; authenticity comes from the signature over the raw body.
+  // customer closes the browser before the callback page calls /verify. Neither provider has
+  // a bearer token here; authenticity comes from the signature (Paystack: HMAC over the raw
+  // body; Flutterwave: the secret hash in the verif-hash header).
   router.post("/webhook", async (req, res) => {
     const rawBody = (req as typeof req & { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-    const event = ctx.payments.verifyWebhook(rawBody, req.header("x-paystack-signature"));
+    const signatureHeader =
+      ctx.payments.name === "flutterwave" ? req.header("verif-hash") : req.header("x-paystack-signature");
+    const event = ctx.payments.verifyWebhook(rawBody, signatureHeader);
     if (!event) {
-      if (ctx.payments.name !== "paystack") fail("Payments webhook is not configured.", "NOT_FOUND", 404);
+      if (ctx.payments.name === "mock") fail("Payments webhook is not configured.", "NOT_FOUND", 404);
       fail("Invalid webhook signature.", "INVALID_SIGNATURE", 401);
     }
     if (event.kind === "ignored") {
@@ -50,7 +53,7 @@ export function paymentsRouter(ctx: AppContext): Router {
     const amountOk = event.amountKobo === payment.amount * 100;
     const currencyOk = !event.currency || event.currency === "NGN";
     if (!amountOk || !currencyOk) {
-      console.error(`[webhook] ignoring charge.success for ${payment.reference}: amount or currency mismatch`);
+      console.error(`[webhook] ignoring paid event for ${payment.reference}: amount or currency mismatch`);
       res.json({ received: true });
       return;
     }
@@ -88,8 +91,8 @@ export function paymentsRouter(ctx: AppContext): Router {
       [booking.id]
     );
 
-    // Paystack references are single-use per attempt, so each new initiate retires the
-    // previous pending row and creates a fresh reference.
+    // Payment provider references are single-use per attempt, so each new initiate retires
+    // the previous pending row and creates a fresh reference.
     if (payment && ctx.payments.name !== "mock") {
       await db.run("UPDATE payments SET status = 'abandoned' WHERE reference = ?", [payment.reference]);
       payment = undefined;
@@ -128,7 +131,7 @@ export function paymentsRouter(ctx: AppContext): Router {
       });
     }
 
-    // Split payments: when the worker has a Paystack subaccount the charge is split at source
+    // Split payments: when the worker has a provider subaccount the charge is split at source
     // (worker payout to their bank, our recorded commission stays in the Hustla account).
     // Workers without one are paid out manually later.
     const worker = await db.get<WorkerRow>("SELECT * FROM workers WHERE id = ?", [booking.worker_id]);

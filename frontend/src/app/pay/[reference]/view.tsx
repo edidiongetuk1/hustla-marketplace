@@ -66,7 +66,7 @@ export function MockCheckoutView({ reference }: { reference: string }) {
           <div className="flex items-center justify-between border-b-2 border-ink bg-ink px-5 py-3.5 text-paper">
             <span className="inline-flex items-center gap-2 font-display text-lg uppercase leading-none tracking-tight">
               <Lock className="h-4 w-4" strokeWidth={2.6} />
-              Paystack
+              Checkout
             </span>
             <span className="text-[10px] font-bold uppercase tracking-widest text-paper/70">Secure checkout</span>
           </div>
@@ -97,8 +97,9 @@ export function MockCheckoutView({ reference }: { reference: string }) {
             <div className="mt-4 flex items-start gap-2 rounded-xl border-2 border-ink bg-paper px-3.5 py-3 text-xs leading-relaxed text-ink/75">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.6} />
               <span>
-                <span className="font-bold text-ink">This is a demo checkout.</span> It simulates Paystack so you can
-                test the full flow. No real card is charged and no card details are collected or stored.
+                <span className="font-bold text-ink">This is a demo checkout.</span> It simulates the payment
+                provider so you can test the full flow. No real card is charged and no card details are collected or
+                stored.
               </span>
             </div>
 
@@ -129,7 +130,7 @@ export function MockCheckoutView({ reference }: { reference: string }) {
         </Card>
 
         <p className="mt-4 text-center text-[11px] font-semibold text-muted">
-          Ref: <span className="font-mono">{reference}</span> · Payments processed by Paystack
+          Ref: <span className="font-mono">{reference}</span> · Payments processed securely by our payment provider
         </p>
       </div>
     </div>
