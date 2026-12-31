@@ -37,14 +37,13 @@ CREATE TABLE IF NOT EXISTS workers (
   onboarding_complete INTEGER NOT NULL DEFAULT 0,
   jobs_completed_base INTEGER NOT NULL DEFAULT 0,
   suspended INTEGER NOT NULL DEFAULT 0,
-  -- Payout bank account + provider subaccount for automatic split payments (NULL until set up).
-  -- subaccount_ref is the provider's extra update handle (Flutterwave's numeric id).
+  -- Payout bank account + provider subaccounts for automatic split payments (NULL until set up).
+  -- subaccounts is a JSON map of provider name -> { code, ref } (one entry per enabled provider).
   bank_code TEXT,
   bank_name TEXT,
   account_number TEXT,
   account_name TEXT,
-  subaccount_code TEXT,
-  subaccount_ref TEXT
+  subaccounts TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_workers_search ON workers (trade_id, verification_status, onboarding_complete);
 

@@ -112,7 +112,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     email: { ...base.email, provider: "console", brevoApiKey: "", fromEmail: "", fromName: "Hustla" },
     otp: { ...base.otp, devCode: OTP },
     idVerification: { provider: "manual" },
-    payments: { ...base.payments, provider: "mock" },
+    payments: { ...base.payments, providers: ["mock"] },
     storage: {
       provider: "local",
       supabaseUrl: "",
@@ -452,6 +452,14 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(init.body.mock, true);
   assert.match(init.body.reference, /^PAY-\d+$/);
   assert.equal(init.body.authorizationUrl, `/pay/${init.body.reference}`);
+  const mockProviders = await api("GET", "/api/payments/providers", { token: adaToken });
+  assert.equal(mockProviders.status, 200);
+  assert.deepEqual(mockProviders.body.providers, [{ id: "mock", label: "Test mode" }]);
+  expectError(
+    await api("POST", "/api/payments/initiate", { token: adaToken, body: { bookingId: booking.id, provider: "paystack" } }),
+    400,
+    "INVALID_PROVIDER"
+  );
   const initAgain = await api("POST", "/api/payments/initiate", { token: adaToken, body: { bookingId: booking.id } });
   assert.equal(initAgain.body.reference, init.body.reference, "pending payment reference is reused");
 
@@ -543,7 +551,9 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal("accountNumber" in payout1, false, "the full account number is never returned");
   const workerPayoutRow = (await ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
   assert.equal(workerPayoutRow.account_number, "0123456789");
-  assert.match(String(workerPayoutRow.subaccount_code), /^ACCT_mock_[0-9A-F]{10}$/);
+  const mockSubaccounts = JSON.parse(workerPayoutRow.subaccounts) as Record<string, { code: string; ref: string | null }>;
+  assert.match(mockSubaccounts.mock.code, /^ACCT_mock_[0-9A-F]{10}$/);
+  assert.equal(mockSubaccounts.mock.ref, null);
 
   const payoutUpdated = await api("POST", "/api/workers/me/payout", {
     token: emekaToken,
@@ -553,7 +563,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(payoutUpdated.body.payout.bankName, "First Bank");
   assert.equal(payoutUpdated.body.payout.accountNumberMasked, "••••••3210");
   const workerPayoutRow2 = (await ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-  assert.equal(workerPayoutRow2.subaccount_code, workerPayoutRow.subaccount_code, "an update keeps the same subaccount");
+  assert.equal(workerPayoutRow2.subaccounts, workerPayoutRow.subaccounts, "an update keeps the same subaccount");
   const publicAfterPayout = await api("GET", "/api/workers/w1");
   assert.ok(!("payout" in publicAfterPayout.body) && !("accountNumber" in publicAfterPayout.body), "payout details stay private");
   ok("worker payout account: banks list, validation, name resolved, masked number, subaccount created + updated");
@@ -1425,7 +1435,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       : {}),
     uploadDir: path.join(tmpDir, "paystack", "uploads"),
     payments: {
-      provider: "paystack",
+      providers: ["paystack"],
       paystackSecretKey: PAYSTACK_SECRET,
       paystackBaseUrl: fakeBase,
       flutterwaveSecretKey: "",
@@ -1612,7 +1622,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     // --- Payouts: banks, account resolution, subaccount create/update + split payments ---
     // Shared PostgreSQL runs keep the mock-mode payout saved earlier, so start from a clean slate.
     await paystackApp.ctx.db.run(
-      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL, subaccount_ref = NULL
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccounts = NULL
        WHERE id = ?`,
       ["w1"]
     );
@@ -1642,7 +1652,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       "PAYOUT_ACCOUNT_INVALID"
     );
     const psRowBefore = (await paystackApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(psRowBefore.subaccount_code, null, "a rejected account must not be stored");
+    assert.equal(psRowBefore.subaccounts, null, "a rejected account must not be stored");
 
     const psPayout = await api("POST", "/api/workers/me/payout", {
       base: psBase,
@@ -1665,7 +1675,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       percentage_charge: 10,
     });
     const psRowAfter = (await paystackApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(psRowAfter.subaccount_code, "ACCT_ps_created_1");
+    assert.deepEqual(JSON.parse(psRowAfter.subaccounts), { paystack: { code: "ACCT_ps_created_1", ref: null } });
     assert.equal(psRowAfter.account_name, "EMEKA OKAFOR");
     ok("Paystack payout setup: banks list cached + filtered, bad account 422, subaccount created with 10% commission");
 
@@ -1729,10 +1739,13 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(psRecreated.status, 200, JSON.stringify(psRecreated.body));
     assert.equal(paystackState.subaccountCreates.length, 2, "missing subaccount is recreated");
     const psRowRecreated = (await paystackApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(psRowRecreated.subaccount_code, "ACCT_ps_created_2");
+    assert.equal(JSON.parse(psRowRecreated.subaccounts).paystack.code, "ACCT_ps_created_2");
     assert.equal(psRowRecreated.bank_name, "Access Bank");
 
-    await paystackApp.ctx.db.run("UPDATE workers SET subaccount_code = 'ACCT_bad' WHERE id = ?", ["w1"]);
+    await paystackApp.ctx.db.run(
+      `UPDATE workers SET subaccounts = '{"paystack":{"code":"ACCT_bad","ref":null}}' WHERE id = ?`,
+      ["w1"]
+    );
     const booking5 = await makeCompletedBooking("Unblock the outside drain and test the flow.", 8000);
     const initsBefore = paystackState.initPayloads.length;
     const init6 = await api("POST", "/api/payments/initiate", {
@@ -1755,7 +1768,6 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     } catch {
       // ignore
     }
-    await new Promise<void>((resolve) => fakePaystack.close(() => resolve()));
   }
 
   // --- Flutterwave live path: real provider client + verif-hash webhooks + split payouts ---
@@ -1932,7 +1944,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       : {}),
     uploadDir: path.join(tmpDir, "flutterwave", "uploads"),
     payments: {
-      provider: "flutterwave",
+      providers: ["flutterwave"],
       paystackSecretKey: "",
       paystackBaseUrl: "",
       flutterwaveSecretKey: FLW_SECRET,
@@ -1996,7 +2008,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
 
     // Shared PostgreSQL runs keep the Paystack-mode payout saved earlier; start clean.
     await flutterwaveApp.ctx.db.run(
-      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL, subaccount_ref = NULL
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccounts = NULL
        WHERE id = ?`,
       ["w1"]
     );
@@ -2161,7 +2173,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
 
     // --- Payouts: banks, account resolution, subaccounts + split payments ---
     await flutterwaveApp.ctx.db.run(
-      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccount_code = NULL, subaccount_ref = NULL
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccounts = NULL
        WHERE id = ?`,
       ["w1"]
     );
@@ -2191,7 +2203,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       "PAYOUT_ACCOUNT_INVALID"
     );
     assert.equal(
-      (await flutterwaveApp.ctx.db.get<any>("SELECT subaccount_code FROM workers WHERE id = ?", ["w1"])).subaccount_code,
+      (await flutterwaveApp.ctx.db.get<any>("SELECT subaccounts FROM workers WHERE id = ?", ["w1"])).subaccounts,
       null,
       "a rejected account must not be stored"
     );
@@ -2220,8 +2232,9 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       split_value: 0.1,
     });
     const flwRowAfter = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(flwRowAfter.subaccount_code, "RS_flw_created_1");
-    assert.equal(flwRowAfter.subaccount_ref, "101");
+    assert.deepEqual(JSON.parse(flwRowAfter.subaccounts), {
+      flutterwave: { code: "RS_flw_created_1", ref: "101" },
+    });
     ok("Flutterwave payout setup: banks cached + filtered, bad account 422, subaccount created with worker mobile + ref");
 
     // Split payment: the charge goes out split to the worker's subaccount with a flat charge
@@ -2272,8 +2285,9 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     });
     assert.equal(flutterwaveState.subaccountCreates.length, 1, "an update must not create a second subaccount");
     const flwRowUpdated = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(flwRowUpdated.subaccount_code, "RS_flw_created_1");
-    assert.equal(flwRowUpdated.subaccount_ref, "101");
+    assert.deepEqual(JSON.parse(flwRowUpdated.subaccounts), {
+      flutterwave: { code: "RS_flw_created_1", ref: "101" },
+    });
 
     // Flutterwave cannot move a subaccount to another bank: changing banks recreates it.
     const flwBankChange = await api("POST", "/api/workers/me/payout", {
@@ -2286,8 +2300,9 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(flutterwaveState.subaccountUpdates.length, 1, "cross-bank change must not PUT the old subaccount");
     assert.equal(flutterwaveState.subaccountCreates.length, 2);
     const flwRowBankChange = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(flwRowBankChange.subaccount_code, "RS_flw_created_2");
-    assert.equal(flwRowBankChange.subaccount_ref, "102");
+    assert.deepEqual(JSON.parse(flwRowBankChange.subaccounts), {
+      flutterwave: { code: "RS_flw_created_2", ref: "102" },
+    });
     ok("Flutterwave split payment: flat subaccount split, same-bank update PUTs numeric id, bank change recreates");
 
     // Duplicate account (one subaccount per bank + account number): reuse the existing one.
@@ -2307,8 +2322,9 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(flwReused.body.payout.bankName, "Access Bank");
     assert.equal(flutterwaveState.subaccountListCalls, 1, "duplicate create falls back to the subaccount list");
     const flwRowReused = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(flwRowReused.subaccount_code, "RS_flw_existing_555");
-    assert.equal(flwRowReused.subaccount_ref, "555");
+    assert.deepEqual(JSON.parse(flwRowReused.subaccounts), {
+      flutterwave: { code: "RS_flw_existing_555", ref: "555" },
+    });
     flutterwaveState.existingSubaccount = null;
 
     // Subaccount the provider forgot (404 on update) is recreated.
@@ -2322,14 +2338,16 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(flwRecreated.status, 200, JSON.stringify(flwRecreated.body));
     assert.equal(flutterwaveState.subaccountCreates.length, 4, "missing subaccount is recreated");
     const flwRowRecreated = (await flutterwaveApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
-    assert.equal(flwRowRecreated.subaccount_code, "RS_flw_created_3");
-    assert.equal(flwRowRecreated.subaccount_ref, "103");
+    assert.deepEqual(JSON.parse(flwRowRecreated.subaccounts), {
+      flutterwave: { code: "RS_flw_created_3", ref: "103" },
+    });
 
     // A stale subaccount on a fresh init (e.g. after switching Flutterwave keys or coming from
     // Paystack) falls back to an unsplit payment so the customer is never blocked.
-    await flutterwaveApp.ctx.db.run("UPDATE workers SET subaccount_code = 'RS_bad', subaccount_ref = '999' WHERE id = ?", [
-      "w1",
-    ]);
+    await flutterwaveApp.ctx.db.run(
+      `UPDATE workers SET subaccounts = '{"flutterwave":{"code":"RS_bad","ref":"999"}}' WHERE id = ?`,
+      ["w1"]
+    );
     const flwBooking5 = await makeCompleted("Unblock the outside drain and test the flow.", 8000);
     const flwInitsBefore = flutterwaveState.initPayloads.length;
     const flwInit6 = await api("POST", "/api/payments/initiate", {
@@ -2353,6 +2371,225 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     } catch {
       // ignore
     }
+  }
+
+  // --- Multi-provider: the customer chooses Paystack or Flutterwave at checkout ---
+  const multiConfig: Config = {
+    ...config,
+    port: 0,
+    ...(ctx.db.dialect === "sqlite"
+      ? { databaseUrl: "", databasePath: path.join(tmpDir, "multi-smoke.db") }
+      : {}),
+    uploadDir: path.join(tmpDir, "multi", "uploads"),
+    payments: {
+      providers: ["paystack", "flutterwave"],
+      paystackSecretKey: PAYSTACK_SECRET,
+      paystackBaseUrl: fakeBase,
+      flutterwaveSecretKey: FLW_SECRET,
+      flutterwaveSecretHash: FLW_HASH,
+      flutterwaveBaseUrl: flwFakeBase,
+    },
+  };
+  const multiApp = await createApp(multiConfig);
+  const multiServer = multiApp.app.listen(0);
+  if (!multiServer.listening) {
+    await new Promise<void>((resolve) => multiServer.once("listening", resolve));
+  }
+  const multiBase = `http://127.0.0.1:${(multiServer.address() as AddressInfo).port}`;
+
+  try {
+    const multiHealth = await api("GET", "/api/health", { base: multiBase });
+    assert.equal(multiHealth.status, 200);
+    assert.equal(multiHealth.body.providers.payments, "paystack,flutterwave");
+    const multiCustomer = await login("ada@hustla.test", multiBase);
+    const multiWorker = await login("emeka@hustla.test", multiBase);
+    const makeMultiCompleted = async (description: string, price: number): Promise<string> => {
+      const createdRes = await api("POST", "/api/bookings", {
+        base: multiBase,
+        token: multiCustomer,
+        body: {
+          workerId: "w1",
+          description,
+          address: "14 Bode Thomas Street, Surulere, Lagos",
+          area: "Surulere",
+          scheduledDate: dateFromNow(2),
+          scheduledTime: "11:00",
+          budget: price,
+        },
+      });
+      assert.equal(createdRes.status, 201, JSON.stringify(createdRes.body));
+      const id = createdRes.body.id as string;
+      const accepted = await api("POST", `/api/bookings/${id}/accept`, {
+        base: multiBase,
+        token: multiWorker,
+        body: { price },
+      });
+      assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+      assert.equal((await api("POST", `/api/bookings/${id}/start`, { base: multiBase, token: multiWorker })).status, 200);
+      assert.equal((await api("POST", `/api/bookings/${id}/complete`, { base: multiBase, token: multiWorker })).status, 200);
+      return id;
+    };
+    const postMultiWebhook = async (
+      body: string,
+      headers: Record<string, string>
+    ): Promise<ApiResponse> => {
+      const res = await fetch(`${multiBase}/api/payments/webhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body,
+      });
+      const text = await res.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = text;
+      }
+      return { status: res.status, body: parsed };
+    };
+
+    // Shared PostgreSQL runs keep w1's payout from the Flutterwave-mode section; start clean.
+    await multiApp.ctx.db.run(
+      `UPDATE workers SET bank_code = NULL, bank_name = NULL, account_number = NULL, account_name = NULL, subaccounts = NULL
+       WHERE id = ?`,
+      ["w1"]
+    );
+
+    const multiProviders = await api("GET", "/api/payments/providers", {
+      base: multiBase,
+      token: multiCustomer,
+    });
+    assert.equal(multiProviders.status, 200, JSON.stringify(multiProviders.body));
+    assert.deepEqual(multiProviders.body.providers, [
+      { id: "paystack", label: "Paystack" },
+      { id: "flutterwave", label: "Flutterwave" },
+    ]);
+
+    const multiBooking1 = await makeMultiCompleted("Replace the kitchen sink trap and seal the pipe.", 12000);
+    expectError(
+      await api("POST", "/api/payments/initiate", {
+        base: multiBase,
+        token: multiCustomer,
+        body: { bookingId: multiBooking1, provider: "bogus" },
+      }),
+      400,
+      "INVALID_PROVIDER"
+    );
+
+    // No provider given: the first enabled provider (Paystack) is used.
+    const multiInitPs = await api("POST", "/api/payments/initiate", {
+      base: multiBase,
+      token: multiCustomer,
+      body: { bookingId: multiBooking1 },
+    });
+    assert.equal(multiInitPs.status, 200, JSON.stringify(multiInitPs.body));
+    assert.equal(multiInitPs.body.authorizationUrl, `https://checkout.paystack.test/${multiInitPs.body.reference}`);
+
+    // Customer switches to Flutterwave before paying: the pending Paystack attempt is retired,
+    // a fresh Flutterwave payment is created and confirmed through Flutterwave's verify.
+    const multiInitFlw = await api("POST", "/api/payments/initiate", {
+      base: multiBase,
+      token: multiCustomer,
+      body: { bookingId: multiBooking1, provider: "flutterwave" },
+    });
+    assert.equal(multiInitFlw.status, 200, JSON.stringify(multiInitFlw.body));
+    assert.notEqual(multiInitFlw.body.reference, multiInitPs.body.reference);
+    assert.equal(multiInitFlw.body.authorizationUrl, `https://checkout.flutterwave.test/${multiInitFlw.body.reference}`);
+    const multiRows = await multiApp.ctx.db.all<{ reference: string; status: string; provider: string }>(
+      "SELECT reference, status, provider FROM payments WHERE booking_id = ?",
+      [multiBooking1]
+    );
+    const multiPsRow = multiRows.find((row) => row.reference === multiInitPs.body.reference);
+    const multiFlwRow = multiRows.find((row) => row.reference === multiInitFlw.body.reference);
+    assert.equal(multiPsRow?.provider, "paystack");
+    assert.equal(multiPsRow?.status, "abandoned");
+    assert.equal(multiFlwRow?.provider, "flutterwave");
+    assert.equal(multiFlwRow?.status, "pending");
+
+    // A correctly signed Paystack webhook must not settle a Flutterwave payment.
+    const crossBody = JSON.stringify({
+      event: "charge.success",
+      data: { status: "success", reference: multiInitFlw.body.reference, amount: 12000 * 100, currency: "NGN" },
+    });
+    const crossSig = crypto.createHmac("sha512", PAYSTACK_SECRET).update(crossBody).digest("hex");
+    assert.equal((await postMultiWebhook(crossBody, { "x-paystack-signature": crossSig })).status, 200);
+    const afterCross = await multiApp.ctx.db.get<{ status: string }>(
+      "SELECT status FROM payments WHERE reference = ?",
+      [multiInitFlw.body.reference]
+    );
+    assert.equal(afterCross?.status, "pending", "a webhook from another provider must not settle the payment");
+    // An unsigned/foreign-hash webhook is rejected.
+    expectError(await postMultiWebhook(crossBody, {}), 401, "INVALID_SIGNATURE");
+
+    const multiVerified = await api("POST", "/api/payments/verify", {
+      base: multiBase,
+      token: multiCustomer,
+      body: { reference: multiInitFlw.body.reference },
+    });
+    assert.equal(multiVerified.status, 200, JSON.stringify(multiVerified.body));
+    assert.equal(multiVerified.body.status, "PAID");
+    assert.equal(multiVerified.body.paymentReference, multiInitFlw.body.reference);
+    const paidMultiRow = await multiApp.ctx.db.get<{ provider: string }>(
+      "SELECT provider FROM payments WHERE reference = ?",
+      [multiInitFlw.body.reference]
+    );
+    assert.equal(paidMultiRow?.provider, "flutterwave");
+    ok("multi-provider checkout: providers list, default + chosen provider initiate, webhook/verify routed by provider");
+
+    // Payout setup creates a subaccount with every enabled provider, so whichever provider the
+    // customer picks the charge splits to the worker.
+    const psNextBefore = paystackState.nextSubaccount;
+    const flwNextBefore = flutterwaveState.nextSubaccount;
+    const psCreatesBefore = paystackState.subaccountCreates.length;
+    const flwCreatesBefore = flutterwaveState.subaccountCreates.length;
+    const multiPayout = await api("POST", "/api/workers/me/payout", {
+      base: multiBase,
+      token: multiWorker,
+      body: { bankCode: "057", accountNumber: "0123456789" },
+    });
+    assert.equal(multiPayout.status, 200, JSON.stringify(multiPayout.body));
+    assert.equal(multiPayout.body.payout.ready, true);
+    assert.equal(paystackState.subaccountCreates.length, psCreatesBefore + 1, "Paystack subaccount created");
+    assert.equal(flutterwaveState.subaccountCreates.length, flwCreatesBefore + 1, "Flutterwave subaccount created");
+    const multiWorkerRow = (await multiApp.ctx.db.get<any>("SELECT * FROM workers WHERE id = ?", ["w1"]))!;
+    const multiSubaccounts = JSON.parse(multiWorkerRow.subaccounts) as Record<string, { code: string; ref: string | null }>;
+    assert.deepEqual(multiSubaccounts, {
+      paystack: { code: `ACCT_ps_created_${psNextBefore + 1}`, ref: null },
+      flutterwave: { code: `RS_flw_created_${flwNextBefore + 1}`, ref: String(100 + flwNextBefore + 1) },
+    });
+
+    const multiBooking2 = await makeMultiCompleted("Rewire the kitchen socket and replace the switch.", 12000);
+    const multiSplitPsInit = await api("POST", "/api/payments/initiate", {
+      base: multiBase,
+      token: multiCustomer,
+      body: { bookingId: multiBooking2, provider: "paystack" },
+    });
+    assert.equal(multiSplitPsInit.status, 200, JSON.stringify(multiSplitPsInit.body));
+    const multiSplitPsPayload = paystackState.initPayloads[paystackState.initPayloads.length - 1];
+    assert.equal(multiSplitPsPayload.subaccount, multiSubaccounts.paystack.code);
+    assert.equal(multiSplitPsPayload.transaction_charge, 120000);
+    assert.equal(multiSplitPsPayload.bearer, "account");
+
+    const multiBooking3 = await makeMultiCompleted("Replace the hallway light switch and dimmer.", 14000);
+    const multiSplitFlwInit = await api("POST", "/api/payments/initiate", {
+      base: multiBase,
+      token: multiCustomer,
+      body: { bookingId: multiBooking3, provider: "flutterwave" },
+    });
+    assert.equal(multiSplitFlwInit.status, 200, JSON.stringify(multiSplitFlwInit.body));
+    const multiSplitFlwPayload = flutterwaveState.initPayloads[flutterwaveState.initPayloads.length - 1];
+    assert.deepEqual(multiSplitFlwPayload.subaccounts, [
+      { id: multiSubaccounts.flutterwave.code, transaction_charge_type: "flat", transaction_charge: 1400 },
+    ]);
+    ok("multi-provider payout: one subaccount per provider, each checkout splits to its own subaccount");
+  } finally {
+    multiServer.close();
+    try {
+      await multiApp.ctx.db.close();
+    } catch {
+      // ignore
+    }
+    await new Promise<void>((resolve) => fakePaystack.close(() => resolve()));
     await new Promise<void>((resolve) => fakeFlutterwave.close(() => resolve()));
   }
 

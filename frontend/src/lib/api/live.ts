@@ -13,6 +13,7 @@ import type {
   OtpRequestResult,
   OtpVerifyResult,
   PayoutPayload,
+  PaymentProviderOption,
   RatePayload,
   SearchQuery,
   SearchResult,
@@ -160,10 +161,14 @@ export const liveApi: HustlaApi = {
     },
   },
   payments: {
-    initiate(bookingId: string) {
+    async providers() {
+      const res = await http<{ providers: PaymentProviderOption[] }>("/payments/providers", { skipAuth: true });
+      return res.providers;
+    },
+    initiate(bookingId: string, provider?: string) {
       return http<CreatePaymentResult>("/payments/initiate", {
         method: "POST",
-        body: { bookingId },
+        body: provider ? { bookingId, provider } : { bookingId },
       });
     },
     verify(reference: string) {

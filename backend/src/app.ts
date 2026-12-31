@@ -8,7 +8,7 @@ import { seedIfEmpty } from "./db/seed.js";
 import { ApiError } from "./lib/errors.js";
 import { createEmailProvider } from "./providers/email.js";
 import { createIdVerificationProvider } from "./providers/id-verification.js";
-import { createPaymentProvider } from "./providers/payments.js";
+import { createPaymentGateway } from "./providers/payments.js";
 import { createStorage } from "./providers/storage.js";
 import { authRouter, meRouter } from "./routes/auth.js";
 import { adminRouter } from "./routes/admin.js";
@@ -33,7 +33,7 @@ export async function createContext(config: Config): Promise<AppContext> {
     db,
     email: createEmailProvider(config),
     idVerification: createIdVerificationProvider(config),
-    payments: createPaymentProvider(config),
+    payments: createPaymentGateway(config),
     storage,
   };
 }
@@ -101,7 +101,7 @@ export async function createApp(config: Config = loadConfig()): Promise<HustlaAp
       providers: {
         email: ctx.email.name,
         idVerification: ctx.idVerification.name,
-        payments: ctx.payments.name,
+        payments: ctx.payments.label(),
         storage: ctx.storage.name,
         database: ctx.db.dialect,
       },

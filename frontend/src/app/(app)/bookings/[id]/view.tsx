@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronRight,
   CreditCard,
   Flag,
   MapPin,
@@ -40,7 +41,7 @@ import {
   formatTimeLabel,
 } from "@/lib/format";
 import { AVATAR_COLORS } from "@/lib/trades";
-import type { Booking, Review } from "@/lib/types";
+import type { Booking, PaymentProviderOption, Review } from "@/lib/types";
 
 const COMMISSION_RATE = 0.1;
 
@@ -213,6 +214,9 @@ export function BookingDetailView({ id }: { id: string }) {
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [rateError, setRateError] = useState<string | null>(null);
 
+  const [payOpen, setPayOpen] = useState(false);
+  const [payOptions, setPayOptions] = useState<PaymentProviderOption[]>([]);
+  const [payError, setPayError] = useState<string | null>(null);
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [acceptPrice, setAcceptPrice] = useState("");
   const [declineOpen, setDeclineOpen] = useState(false);
@@ -305,6 +309,8 @@ export function BookingDetailView({ id }: { id: string }) {
 
   const closeSheet = () => {
     if (busy) return;
+    setPayOpen(false);
+    setPayError(null);
     setAcceptOpen(false);
     setDeclineOpen(false);
     setCancelOpen(false);
@@ -394,10 +400,11 @@ export function BookingDetailView({ id }: { id: string }) {
     }
   };
 
-  const handlePay = async () => {
+  const startPayment = async (providerId?: string, fromSheet = false) => {
     setBusy("pay");
+    setPayError(null);
     try {
-      const res = await api.payments.initiate(booking.id);
+      const res = await api.payments.initiate(booking.id, providerId);
       if (res.mock) {
         const params = new URLSearchParams({
           booking: booking.id,
@@ -408,6 +415,28 @@ export function BookingDetailView({ id }: { id: string }) {
       } else {
         window.location.assign(res.authorizationUrl);
       }
+    } catch (err) {
+      const message = errorMessage(err);
+      if (fromSheet) setPayError(message);
+      else toast(message, "error");
+      setBusy(null);
+    }
+  };
+
+  // Several payment providers enabled → ask the customer which one to use; a single provider
+  // (or mock) goes straight to checkout as before.
+  const handlePay = async () => {
+    setBusy("pay");
+    setPayError(null);
+    try {
+      const options = await api.payments.providers();
+      if (options.length > 1) {
+        setPayOptions(options);
+        setPayOpen(true);
+        setBusy(null);
+        return;
+      }
+      await startPayment(options[0]?.id);
     } catch (err) {
       toast(errorMessage(err), "error");
       setBusy(null);
@@ -885,6 +914,57 @@ export function BookingDetailView({ id }: { id: string }) {
           </div>
         </div>
       </div>
+
+      {/* PAY SHEET */}
+      <Sheet
+        open={payOpen}
+        onClose={closeSheet}
+        title="Choose how to pay"
+        description={`Pay ${formatNaira(booking.agreedPrice)} securely for this job.`}
+      >
+        <div className="space-y-2.5">
+          {payOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              disabled={busy === "pay"}
+              onClick={() => startPayment(option.id, true)}
+              className="flex w-full items-center gap-3 rounded-xl border-2 border-ink bg-card px-3.5 py-3 text-left shadow-nb-sm transition active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:pointer-events-none disabled:opacity-60"
+            >
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border-2 border-ink bg-zest">
+                <CreditCard className="h-5 w-5" strokeWidth={2.4} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display text-base uppercase leading-tight tracking-tight">
+                  Pay with {option.label}
+                </span>
+                <span className="block text-xs text-muted">Continue to {option.label}&apos;s secure checkout.</span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0" strokeWidth={2.6} />
+            </button>
+          ))}
+        </div>
+
+        {busy === "pay" && (
+          <p className="mt-3 text-center text-xs font-bold text-muted">Opening secure checkout…</p>
+        )}
+
+        {payError && (
+          <p role="alert" className="mt-3 text-xs font-bold text-danger">
+            {payError}
+          </p>
+        )}
+
+        <div className="mt-5 space-y-2.5">
+          <p className="flex items-start justify-center gap-1.5 text-center text-xs text-muted">
+            <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={2.4} />
+            Secure checkout. Hustla never sees or stores your card details.
+          </p>
+          <Button variant="ghost" fullWidth disabled={busy === "pay"} onClick={closeSheet}>
+            Not now
+          </Button>
+        </div>
+      </Sheet>
 
       {/* ACCEPT SHEET */}
       <Sheet

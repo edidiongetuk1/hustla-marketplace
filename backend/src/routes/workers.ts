@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { AppContext } from "../context.js";
 import { findArea, nearestArea, type AreaEntry } from "../domain/areas.js";
 import { COMMISSION_PERCENT } from "../domain/money.js";
+import { parseWorkerSubaccounts, type WorkerSubaccounts } from "../domain/subaccounts.js";
 import { getTrade, pickTileColor } from "../domain/trades.js";
 import type { IdType, PortfolioItem, SearchCenter, SearchSort, WorkerRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
@@ -104,12 +105,13 @@ export function workersRouter(ctx: AppContext): Router {
 
   router.get("/me", requireAuth(config, db), async (req, res) => {
     const worker = await requireWorker(db, authed(req));
-    res.json(await toWorkerMe(db, worker));
+    res.json(await toWorkerMe(db, worker, ctx.payments.names()));
   });
 
-  // Payout bank account. The account number is verified against the provider (account name
-  // lookup) before we store it, and a provider subaccount is created or updated so every
-  // payment for this worker splits automatically (worker payout + 10% Hustla commission).
+  // Payout bank account. The account number is verified against the providers (account name
+  // lookup) before we store it, and a subaccount is created or updated with every enabled
+  // provider so every payment for this worker splits automatically, whichever provider the
+  // customer chooses at checkout (worker payout + 10% Hustla commission).
   router.post("/me/payout", requireAuth(config, db), async (req, res) => {
     const user = authed(req);
     const worker = await requireWorker(db, user);
@@ -124,32 +126,37 @@ export function workersRouter(ctx: AppContext): Router {
     if (!bank) fail("Choose a bank from the list.");
 
     const resolved = await ctx.payments.resolveAccount(accountNumber, bankCode);
-    const input = {
-      businessName: worker.name,
-      bankCode,
-      accountNumber,
-      percentageCharge: COMMISSION_PERCENT,
-      phone: user.phone,
-      previousBankCode: worker.subaccount_code ? worker.bank_code : null,
-    };
-    let result = worker.subaccount_code
-      ? await ctx.payments.updateSubaccount(worker.subaccount_code, worker.subaccount_ref, input)
-      : null;
-    if (!result) {
-      // First time, the provider no longer knows the old subaccount (e.g. keys changed), or
-      // the provider cannot move subaccounts to a different bank (Flutterwave).
-      result = await ctx.payments.createSubaccount(input);
+    const existing = parseWorkerSubaccounts(worker.subaccounts);
+    const subaccounts: WorkerSubaccounts = {};
+    let accountName = "";
+    for (const provider of ctx.payments.providers) {
+      const current = existing[provider.name];
+      const input = {
+        businessName: worker.name,
+        bankCode,
+        accountNumber,
+        percentageCharge: COMMISSION_PERCENT,
+        phone: user.phone,
+        previousBankCode: current ? worker.bank_code : null,
+      };
+      let result = current ? await provider.updateSubaccount(current.code, current.ref, input) : null;
+      if (!result) {
+        // First time, the provider no longer knows the old subaccount (e.g. keys changed), or
+        // the provider cannot move subaccounts to a different bank (Flutterwave).
+        result = await provider.createSubaccount(input);
+      }
+      subaccounts[provider.name] = { code: result.subaccountCode, ref: result.subaccountRef };
+      if (!accountName) accountName = result.accountName.trim();
     }
-    const accountName = result.accountName.trim() || resolved.accountName;
 
     await db.run(
       `UPDATE workers
-       SET bank_code = ?, bank_name = ?, account_number = ?, account_name = ?, subaccount_code = ?, subaccount_ref = ?
+       SET bank_code = ?, bank_name = ?, account_number = ?, account_name = ?, subaccounts = ?
        WHERE id = ?`,
-      [bank.code, bank.name, accountNumber, accountName, result.subaccountCode, result.subaccountRef, worker.id]
+      [bank.code, bank.name, accountNumber, accountName || resolved.accountName, JSON.stringify(subaccounts), worker.id]
     );
 
-    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow, ctx.payments.names()));
   });
 
   router.put("/me", requireAuth(config, db), async (req, res) => {
@@ -180,14 +187,14 @@ export function workersRouter(ctx: AppContext): Router {
       [tradeId, bio, area, lat, lng, Math.round(rate), photoUrl, JSON.stringify(portfolio), worker.id]
     );
 
-    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow, ctx.payments.names()));
   });
 
   router.patch("/me/availability", requireAuth(config, db), async (req, res) => {
     const worker = await requireWorker(db, authed(req));
     const available = Boolean(bodyOf(req).available);
     await db.run("UPDATE workers SET available = ? WHERE id = ?", [available, worker.id]);
-    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow, ctx.payments.names()));
   });
 
   // ID verification. NDPA/GAID privacy: the raw ID number is passed to the verification
@@ -235,7 +242,7 @@ export function workersRouter(ctx: AppContext): Router {
     }
     if (final && docRef) await storage.removeRef(docRef);
 
-    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow, ctx.payments.names()));
   });
 
   // Development / demo shortcut: approves the worker without a human reviewer.
@@ -264,7 +271,7 @@ export function workersRouter(ctx: AppContext): Router {
       await storage.removeRef(row.document_ref);
     }
 
-    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow));
+    res.json(await toWorkerMe(db, (await getWorker(db, worker.id)) as WorkerRow, ctx.payments.names()));
   });
 
   // --- Public: a verified worker's profile ---

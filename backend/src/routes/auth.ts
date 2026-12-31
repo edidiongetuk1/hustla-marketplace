@@ -166,7 +166,7 @@ export function authRouter(ctx: AppContext): Router {
   router.get("/me", requireAuth(config, db), async (req, res) => {
     const user = authed(req);
     const worker = await workerOf(db, user);
-    res.json({ user: userToJson(user), workerProfile: worker ? await toWorkerMe(db, worker) : null });
+    res.json({ user: userToJson(user), workerProfile: worker ? await toWorkerMe(db, worker, ctx.payments.names()) : null });
   });
 
   return router;

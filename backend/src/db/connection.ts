@@ -24,8 +24,7 @@ const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "workers", column: "bank_name", ddl: "bank_name TEXT" },
   { table: "workers", column: "account_number", ddl: "account_number TEXT" },
   { table: "workers", column: "account_name", ddl: "account_name TEXT" },
-  { table: "workers", column: "subaccount_code", ddl: "subaccount_code TEXT" },
-  { table: "workers", column: "subaccount_ref", ddl: "subaccount_ref TEXT" },
+  { table: "workers", column: "subaccounts", ddl: "subaccounts TEXT" },
   { table: "bookings", column: "lat", ddl: "lat REAL" },
   { table: "bookings", column: "lng", ddl: "lng REAL" },
 ];
@@ -40,6 +39,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email);
 DROP TABLE IF EXISTS otp_codes;
 `;
 
+// Single-provider subaccounts moved into the workers.subaccounts JSON map (v0.11.0, multi-provider
+// checkout). Older SQLite files still have subaccount_code / subaccount_ref; copy them over once.
+const SUBACCOUNTS_MIGRATION_SQL = `
+UPDATE workers SET subaccounts = CASE
+  WHEN subaccount_code LIKE 'RS\\_%' ESCAPE '\\'
+    THEN json_object('flutterwave', json_object('code', subaccount_code, 'ref', subaccount_ref))
+  WHEN subaccount_code LIKE 'ACCT\\_mock\\_%' ESCAPE '\\'
+    THEN json_object('mock', json_object('code', subaccount_code, 'ref', NULL))
+  WHEN subaccount_code LIKE 'ACCT\\_%' ESCAPE '\\'
+    THEN json_object('paystack', json_object('code', subaccount_code, 'ref', NULL))
+  ELSE NULL END
+WHERE subaccounts IS NULL AND subaccount_code IS NOT NULL;
+`;
+
 function applyColumnMigrations(db: DatabaseSync): void {
   for (const { table, column, ddl } of ADDED_COLUMNS) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -48,6 +61,10 @@ function applyColumnMigrations(db: DatabaseSync): void {
     }
   }
   db.exec(EMAIL_LOGIN_MIGRATION_SQL);
+  const workerColumns = db.prepare("PRAGMA table_info(workers)").all() as { name: string }[];
+  if (workerColumns.some((existing) => existing.name === "subaccount_code")) {
+    db.exec(SUBACCOUNTS_MIGRATION_SQL);
+  }
 }
 
 export function openSqlite(databasePath: string): SqliteDb {

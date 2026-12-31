@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { Config } from "../config.js";
+import type { Config, PaymentProviderName } from "../config.js";
 import type { BankOption } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
 
@@ -50,7 +50,7 @@ export interface SubaccountResult {
 }
 
 export interface PaymentProvider {
-  readonly name: "mock" | "paystack" | "flutterwave";
+  readonly name: PaymentProviderName;
   initiate(input: PaymentInitInput): Promise<PaymentInitResult>;
   verify(reference: string, expectedAmountNaira: number): Promise<PaymentVerifyResult>;
   // Returns the parsed event when the webhook signature is valid, or null when the
@@ -742,21 +742,111 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
   }
 }
 
-export function createPaymentProvider(config: Config): PaymentProvider {
-  if (config.payments.provider === "paystack") {
-    return new PaystackPaymentProvider(
-      config.payments.paystackSecretKey,
-      config.payments.paystackBaseUrl,
-      config.frontendUrl
-    );
+export const PAYMENT_PROVIDER_LABELS: Record<PaymentProviderName, string> = {
+  mock: "Test mode",
+  paystack: "Paystack",
+  flutterwave: "Flutterwave",
+};
+
+export interface PaymentProviderChoice {
+  id: PaymentProviderName;
+  label: string;
+}
+
+// One or more enabled payment providers. With a single provider every payment goes straight to
+// it; with several (PAYMENT_PROVIDER=paystack,flutterwave) the customer chooses at checkout and
+// the chosen provider is stored on the payment row.
+export class PaymentGateway {
+  readonly providers: PaymentProvider[];
+
+  constructor(providers: PaymentProvider[]) {
+    if (providers.length === 0) throw new Error("At least one payment provider is required.");
+    this.providers = providers;
   }
-  if (config.payments.provider === "flutterwave") {
-    return new FlutterwavePaymentProvider(
-      config.payments.flutterwaveSecretKey,
-      config.payments.flutterwaveSecretHash,
-      config.payments.flutterwaveBaseUrl,
-      config.frontendUrl
-    );
+
+  names(): PaymentProviderName[] {
+    return this.providers.map((provider) => provider.name);
   }
-  return new MockPaymentProvider();
+
+  // "paystack,flutterwave" — reported by /api/health and startup logs.
+  label(): string {
+    return this.names().join(",");
+  }
+
+  isMock(): boolean {
+    return this.providers.length === 1 && this.providers[0].name === "mock";
+  }
+
+  defaultName(): PaymentProviderName {
+    return this.providers[0].name;
+  }
+
+  get(name: string): PaymentProvider | undefined {
+    return this.providers.find((provider) => provider.name === name);
+  }
+
+  // Methods offered to the customer at checkout, in configured order.
+  choices(): PaymentProviderChoice[] {
+    return this.providers.map((provider) => ({ id: provider.name, label: PAYMENT_PROVIDER_LABELS[provider.name] }));
+  }
+
+  // Tries every enabled provider: Paystack signs the body (x-paystack-signature), Flutterwave
+  // echoes the configured secret hash (verif-hash). Mock has no webhook.
+  verifyWebhook(
+    rawBody: Buffer,
+    headers: { paystackSignature?: string; flutterwaveHash?: string }
+  ): { provider: PaymentProviderName; event: PaymentWebhookEvent } | null {
+    for (const provider of this.providers) {
+      if (provider.name === "mock") continue;
+      const signature = provider.name === "flutterwave" ? headers.flutterwaveHash : headers.paystackSignature;
+      const event = provider.verifyWebhook(rawBody, signature);
+      if (event) return { provider: provider.name, event };
+    }
+    return null;
+  }
+
+  // Banks that work with every enabled provider (same code in each list, named by the first).
+  async listBanks(): Promise<BankOption[]> {
+    if (this.providers.length === 1) return this.providers[0].listBanks();
+    const lists = await Promise.all(this.providers.map((provider) => provider.listBanks()));
+    const [primary, ...others] = lists;
+    const shared = primary.filter((bank) => others.every((list) => list.some((other) => other.code === bank.code)));
+    if (shared.length === 0) {
+      fail("We couldn't load the bank list right now. Please try again.", "BANKS_UNAVAILABLE", 502);
+    }
+    return shared.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // Account name lookup: every enabled provider must recognise the account, so the saved payout
+  // account works no matter which provider the customer chooses at checkout.
+  async resolveAccount(accountNumber: string, bankCode: string): Promise<{ accountName: string }> {
+    let accountName = "";
+    for (const provider of this.providers) {
+      const resolved = await provider.resolveAccount(accountNumber, bankCode);
+      if (!accountName) accountName = resolved.accountName;
+    }
+    return { accountName };
+  }
+}
+
+export function createPaymentGateway(config: Config): PaymentGateway {
+  const providers = config.payments.providers.map((name): PaymentProvider => {
+    if (name === "paystack") {
+      return new PaystackPaymentProvider(
+        config.payments.paystackSecretKey,
+        config.payments.paystackBaseUrl,
+        config.frontendUrl
+      );
+    }
+    if (name === "flutterwave") {
+      return new FlutterwavePaymentProvider(
+        config.payments.flutterwaveSecretKey,
+        config.payments.flutterwaveSecretHash,
+        config.payments.flutterwaveBaseUrl,
+        config.frontendUrl
+      );
+    }
+    return new MockPaymentProvider();
+  });
+  return new PaymentGateway(providers);
 }

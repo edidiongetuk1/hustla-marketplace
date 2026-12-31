@@ -1,6 +1,8 @@
+import type { PaymentProviderName } from "../config.js";
 import type { Db } from "../db/adapter.js";
 import { findArea, haversineKm } from "../domain/areas.js";
 import { commissionFor, payoutFor } from "../domain/money.js";
+import { parseWorkerSubaccounts } from "../domain/subaccounts.js";
 import { tradeName } from "../domain/trades.js";
 import type {
   Booking,
@@ -126,20 +128,26 @@ export async function toWorkerProfile(db: Db, worker: WorkerRow): Promise<Worker
 }
 
 // The payout account is only ever shown to the worker themself, and the account number is
-// masked: the full number never leaves the server.
-export function payoutAccountOf(worker: WorkerRow): PayoutAccount | null {
+// masked: the full number never leaves the server. Auto payout is ready when the worker has a
+// subaccount with every enabled payment provider (the customer may pay through any of them).
+export function payoutAccountOf(worker: WorkerRow, activeProviders: PaymentProviderName[]): PayoutAccount | null {
   if (!worker.bank_code || !worker.bank_name || !worker.account_number || !worker.account_name) return null;
   const masked = "•".repeat(Math.max(worker.account_number.length - 4, 0)) + worker.account_number.slice(-4);
+  const subaccounts = parseWorkerSubaccounts(worker.subaccounts);
   return {
     bankCode: worker.bank_code,
     bankName: worker.bank_name,
     accountName: worker.account_name,
     accountNumberMasked: masked,
-    ready: Boolean(worker.subaccount_code),
+    ready: activeProviders.every((name) => Boolean(subaccounts[name]?.code)),
   };
 }
 
-export async function toWorkerMe(db: Db, worker: WorkerRow): Promise<WorkerMe> {
+export async function toWorkerMe(
+  db: Db,
+  worker: WorkerRow,
+  activeProviders: PaymentProviderName[]
+): Promise<WorkerMe> {
   const rating = await computeRating(db, worker.id);
   const paid = await db.all<{ agreed_price: number | null; paid_at: string }>(
     "SELECT agreed_price, paid_at FROM bookings WHERE worker_id = ? AND paid_at IS NOT NULL",
@@ -164,7 +172,7 @@ export async function toWorkerMe(db: Db, worker: WorkerRow): Promise<WorkerMe> {
     verificationStatus: worker.verification_status,
     verificationNote: worker.verification_note,
     onboardingComplete: onboarded,
-    payout: payoutAccountOf(worker),
+    payout: payoutAccountOf(worker, activeProviders),
     stats: {
       thisMonthJobs: monthPaid.length,
       thisMonthEarnings: earnings,

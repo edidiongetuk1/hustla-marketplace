@@ -45,7 +45,9 @@ export interface Config {
     provider: IdVerificationProviderName;
   };
   payments: {
-    provider: PaymentProviderName;
+    // Enabled providers in checkout order. A single entry sends every payment straight to that
+    // provider; several entries (e.g. paystack + flutterwave) let the customer pick at checkout.
+    providers: PaymentProviderName[];
     paystackSecretKey: string;
     paystackBaseUrl: string;
     flutterwaveSecretKey: string;
@@ -82,6 +84,30 @@ function resolveFromRoot(value: string): string {
 
 function stripTrailingSlash(url: string): string {
   return url.replace(/\/+$/, "");
+}
+
+// PAYMENT_PROVIDER accepts one name or a comma-separated list ("paystack,flutterwave" lets the
+// customer choose at checkout). Unset means mock.
+function parsePaymentProviders(raw: string | undefined): PaymentProviderName[] {
+  if (!raw) return ["mock"];
+  const names = raw
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  if (names.length === 0) return ["mock"];
+  const providers: PaymentProviderName[] = [];
+  for (const name of names) {
+    if (name !== "mock" && name !== "paystack" && name !== "flutterwave") {
+      throw new Error(
+        `Invalid PAYMENT_PROVIDER "${name}": use mock, paystack, flutterwave, or a comma-separated list like paystack,flutterwave.`
+      );
+    }
+    if (!providers.includes(name)) providers.push(name);
+  }
+  if (providers.includes("mock") && providers.length > 1) {
+    throw new Error("PAYMENT_PROVIDER=mock cannot be combined with paystack or flutterwave.");
+  }
+  return providers;
 }
 
 function intEnv(name: string, fallback: number): number {
@@ -122,19 +148,16 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   }
   const devCode = overrides.otp?.devCode ?? devCodeRaw ?? (isProduction ? "" : "123456");
 
-  const paymentProviderEnv = env("PAYMENT_PROVIDER");
-  const paymentProvider: PaymentProviderName =
-    overrides.payments?.provider ??
-    (paymentProviderEnv === "paystack" || paymentProviderEnv === "flutterwave" ? paymentProviderEnv : "mock");
-  const paystackSecretKey = env("PAYSTACK_SECRET_KEY") ?? "";
-  if (paymentProvider === "paystack" && !paystackSecretKey) {
-    throw new Error("PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER=paystack.");
+  const paymentProviders = overrides.payments?.providers ?? parsePaymentProviders(env("PAYMENT_PROVIDER"));
+  const paystackSecretKey = overrides.payments?.paystackSecretKey ?? env("PAYSTACK_SECRET_KEY") ?? "";
+  if (paymentProviders.includes("paystack") && !paystackSecretKey) {
+    throw new Error("PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER includes paystack.");
   }
-  const flutterwaveSecretKey = env("FLUTTERWAVE_SECRET_KEY") ?? "";
-  const flutterwaveSecretHash = env("FLUTTERWAVE_SECRET_HASH") ?? "";
-  if (paymentProvider === "flutterwave" && (!flutterwaveSecretKey || !flutterwaveSecretHash)) {
+  const flutterwaveSecretKey = overrides.payments?.flutterwaveSecretKey ?? env("FLUTTERWAVE_SECRET_KEY") ?? "";
+  const flutterwaveSecretHash = overrides.payments?.flutterwaveSecretHash ?? env("FLUTTERWAVE_SECRET_HASH") ?? "";
+  if (paymentProviders.includes("flutterwave") && (!flutterwaveSecretKey || !flutterwaveSecretHash)) {
     throw new Error(
-      "FLUTTERWAVE_SECRET_KEY and FLUTTERWAVE_SECRET_HASH are required when PAYMENT_PROVIDER=flutterwave."
+      "FLUTTERWAVE_SECRET_KEY and FLUTTERWAVE_SECRET_HASH are required when PAYMENT_PROVIDER includes flutterwave."
     );
   }
 
@@ -201,7 +224,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       provider: idProvider,
     },
     payments: {
-      provider: paymentProvider,
+      providers: paymentProviders,
       paystackSecretKey,
       paystackBaseUrl: stripTrailingSlash(env("PAYSTACK_BASE_URL") ?? "https://api.paystack.co"),
       flutterwaveSecretKey,

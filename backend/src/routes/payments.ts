@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppContext } from "../context.js";
 import { commissionFor, payoutFor } from "../domain/money.js";
+import { parseWorkerSubaccounts } from "../domain/subaccounts.js";
 import type { BookingRow, PaymentRow, WorkerRow } from "../domain/types.js";
 import { nextSeq } from "../lib/db.js";
 import { fail } from "../lib/errors.js";
@@ -16,24 +17,28 @@ export function paymentsRouter(ctx: AppContext): Router {
 
   // Provider webhook: the authoritative confirmation, so a charge still settles when the
   // customer closes the browser before the callback page calls /verify. Neither provider has
-  // a bearer token here; authenticity comes from the signature (Paystack: HMAC over the raw
-  // body; Flutterwave: the secret hash in the verif-hash header).
+  // a bearer token here; authenticity comes from the provider's own proof (Paystack: HMAC over
+  // the raw body in x-paystack-signature; Flutterwave: the secret hash in verif-hash).
   router.post("/webhook", async (req, res) => {
     const rawBody = (req as typeof req & { rawBody?: Buffer }).rawBody ?? Buffer.alloc(0);
-    const signatureHeader =
-      ctx.payments.name === "flutterwave" ? req.header("verif-hash") : req.header("x-paystack-signature");
-    const event = ctx.payments.verifyWebhook(rawBody, signatureHeader);
-    if (!event) {
-      if (ctx.payments.name === "mock") fail("Payments webhook is not configured.", "NOT_FOUND", 404);
+    const verified = ctx.payments.verifyWebhook(rawBody, {
+      paystackSignature: req.header("x-paystack-signature"),
+      flutterwaveHash: req.header("verif-hash"),
+    });
+    if (!verified) {
+      if (ctx.payments.isMock()) fail("Payments webhook is not configured.", "NOT_FOUND", 404);
       fail("Invalid webhook signature.", "INVALID_SIGNATURE", 401);
     }
+    const { provider: verifiedProvider, event } = verified;
     if (event.kind === "ignored") {
       res.json({ received: true });
       return;
     }
 
     const payment = await db.get<PaymentRow>("SELECT * FROM payments WHERE reference = ?", [event.reference]);
-    if (!payment) {
+    // A valid webhook only settles payments started with the same provider; anything else is
+    // acknowledged and ignored.
+    if (!payment || payment.provider !== verifiedProvider) {
       res.json({ received: true });
       return;
     }
@@ -72,19 +77,29 @@ export function paymentsRouter(ctx: AppContext): Router {
     res.json({ received: true });
   });
 
+  // Payment methods the customer can choose from at checkout (one entry per enabled provider).
+  router.get("/providers", (_req, res) => {
+    res.json({ providers: ctx.payments.choices() });
+  });
+
   router.use(requireAuth(config, db));
 
   // Customer starts paying for a COMPLETED job. Creates (or resumes) a pending payment
-  // and returns the checkout URL from the active payment provider.
+  // and returns the checkout URL from the chosen provider (defaults to the first enabled one).
   router.post("/initiate", async (req, res) => {
     const user = authed(req);
-    const { booking } = await participantBooking(db, user, str(bodyOf(req).bookingId));
+    const body = bodyOf(req);
+    const { booking } = await participantBooking(db, user, str(body.bookingId));
     if (booking.customer_id !== user.id) fail("Only the customer can pay for this booking.", "FORBIDDEN", 403);
     if (booking.status !== "COMPLETED") {
       fail("Payment opens once the worker marks the job complete.", "INVALID_STATE", 409);
     }
     if (booking.agreed_price == null) fail("No agreed price on this booking.", "INVALID_STATE", 409);
     const price = booking.agreed_price;
+
+    const provider = ctx.payments.get(str(body.provider).trim().toLowerCase() || ctx.payments.defaultName());
+    if (!provider) fail("Choose a valid payment method.", "INVALID_PROVIDER", 400);
+    const providerName = provider.name;
 
     let payment = await db.get<PaymentRow>(
       "SELECT * FROM payments WHERE booking_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
@@ -93,7 +108,7 @@ export function paymentsRouter(ctx: AppContext): Router {
 
     // Payment provider references are single-use per attempt, so each new initiate retires
     // the previous pending row and creates a fresh reference.
-    if (payment && ctx.payments.name !== "mock") {
+    if (payment && !ctx.payments.isMock()) {
       await db.run("UPDATE payments SET status = 'abandoned' WHERE reference = ?", [payment.reference]);
       payment = undefined;
     }
@@ -108,7 +123,7 @@ export function paymentsRouter(ctx: AppContext): Router {
           commission: commissionFor(price),
           payout: payoutFor(price),
           status: "pending",
-          provider: ctx.payments.name,
+          provider: providerName,
           created_at: nowIso(),
           paid_at: null,
         };
@@ -131,12 +146,12 @@ export function paymentsRouter(ctx: AppContext): Router {
       });
     }
 
-    // Split payments: when the worker has a provider subaccount the charge is split at source
-    // (worker payout to their bank, our recorded commission stays in the Hustla account).
-    // Workers without one are paid out manually later.
+    // Split payments: when the worker has a subaccount with the chosen provider the charge is
+    // split at source (worker payout to their bank, our recorded commission stays in the
+    // Hustla account). Workers without one are paid out manually later.
     const worker = await db.get<WorkerRow>("SELECT * FROM workers WHERE id = ?", [booking.worker_id]);
-    const subaccountCode = worker?.subaccount_code ?? null;
-    const init = await ctx.payments.initiate({
+    const subaccountCode = worker ? (parseWorkerSubaccounts(worker.subaccounts)[providerName]?.code ?? null) : null;
+    const init = await provider.initiate({
       reference: payment.reference,
       amountNaira: payment.amount,
       bookingId: booking.id,
@@ -166,7 +181,10 @@ export function paymentsRouter(ctx: AppContext): Router {
       if (booking.status !== "COMPLETED") {
         fail("This booking isn't ready for payment.", "INVALID_STATE", 409);
       }
-      const result = await ctx.payments.verify(reference, payment.amount);
+      // Confirm with the provider the payment was started with.
+      const provider = ctx.payments.get(payment.provider);
+      if (!provider) fail("That payment method is no longer available.", "PAYMENT_UNAVAILABLE", 409);
+      const result = await provider.verify(reference, payment.amount);
       if (result.status === "pending") {
         fail("Your payment is still processing. Check again in a moment.", "PAYMENT_PENDING", 409);
       }

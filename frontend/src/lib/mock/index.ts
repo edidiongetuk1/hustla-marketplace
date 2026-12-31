@@ -19,6 +19,7 @@ import type {
   OtpVerifyResult,
   PayoutAccount,
   PayoutPayload,
+  PaymentProviderOption,
   PortfolioItem,
   RatePayload,
   Review,
@@ -837,8 +838,14 @@ export const mockApi: HustlaApi = {
   },
 
   payments: {
-    async initiate(bookingId: string): Promise<CreatePaymentResult> {
+    async providers(): Promise<PaymentProviderOption[]> {
+      await delay(150);
+      return [{ id: "mock", label: "Test mode" }];
+    },
+
+    async initiate(bookingId: string, provider?: string): Promise<CreatePaymentResult> {
       await delay(450);
+      if (provider && provider !== "mock") fail("Choose a valid payment method.", "INVALID_PROVIDER", 400);
       const db = getDb();
       const user = currentUser(db);
       const { booking } = participantBooking(db, user, bookingId);

@@ -230,6 +230,11 @@ export interface AcceptBookingPayload {
   price: number;
 }
 
+export interface PaymentProviderOption {
+  id: string;
+  label: string;
+}
+
 export interface CreatePaymentResult {
   authorizationUrl: string;
   reference: string;
@@ -314,7 +319,8 @@ export interface HustlaApi {
     rate(id: string, payload: RatePayload): Promise<Booking>;
   };
   payments: {
-    initiate(bookingId: string): Promise<CreatePaymentResult>;
+    providers(): Promise<PaymentProviderOption[]>;
+    initiate(bookingId: string, provider?: string): Promise<CreatePaymentResult>;
     verify(reference: string): Promise<Booking>;
   };
   uploads: {

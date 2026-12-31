@@ -53,14 +53,27 @@ CREATE TABLE IF NOT EXISTS workers (
   jobs_completed_base INTEGER NOT NULL DEFAULT 0,
   suspended BOOLEAN NOT NULL DEFAULT false
 );
--- Payout bank account + provider subaccount for automatic split payments (v0.8.0).
--- subaccount_ref is the provider's extra update handle (Flutterwave's numeric id, v0.10.0).
+-- Payout bank account + provider subaccounts for automatic split payments (v0.8.0).
+-- subaccount_code / subaccount_ref were the single-provider columns; v0.11.0 moves them into
+-- the subaccounts JSON map (provider name -> { code, ref }) so every enabled provider can
+-- hold its own subaccount. The old columns are still added so the one-time backfill below can
+-- copy existing values; new code only reads/writes subaccounts.
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS bank_code TEXT;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS bank_name TEXT;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS account_number TEXT;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS account_name TEXT;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS subaccount_code TEXT;
 ALTER TABLE workers ADD COLUMN IF NOT EXISTS subaccount_ref TEXT;
+ALTER TABLE workers ADD COLUMN IF NOT EXISTS subaccounts TEXT;
+UPDATE workers SET subaccounts = CASE
+  WHEN subaccount_code LIKE 'RS\_%' ESCAPE '\'
+    THEN json_build_object('flutterwave', json_build_object('code', subaccount_code, 'ref', subaccount_ref))::text
+  WHEN subaccount_code LIKE 'ACCT\_mock\_%' ESCAPE '\'
+    THEN json_build_object('mock', json_build_object('code', subaccount_code, 'ref', NULL))::text
+  WHEN subaccount_code LIKE 'ACCT\_%' ESCAPE '\'
+    THEN json_build_object('paystack', json_build_object('code', subaccount_code, 'ref', NULL))::text
+  ELSE NULL END
+WHERE subaccounts IS NULL AND subaccount_code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_workers_search ON workers (trade_id, verification_status, onboarding_complete);
 
 -- Verification RESULT only. The raw ID number is never stored anywhere.
