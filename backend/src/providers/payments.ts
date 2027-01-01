@@ -37,6 +37,8 @@ export interface SubaccountInput {
   percentageCharge: number;
   // Worker's contact phone, for providers that require a business mobile on subaccounts.
   phone?: string;
+  // Worker's login email: Flutterwave rejects subaccount creation without business_email.
+  email: string;
   // Bank the worker had saved before this change (null when no subaccount existed yet).
   previousBankCode?: string | null;
 }
@@ -693,6 +695,7 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
         account_bank: input.bankCode,
         account_number: input.accountNumber,
         business_name: input.businessName,
+        business_email: input.email,
         business_mobile: flutterwaveMobile(input.phone),
         country: "NG",
         split_type: "percentage",
@@ -741,6 +744,7 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
       method: "PUT",
       body: {
         business_name: input.businessName,
+        business_email: input.email,
         account_number: input.accountNumber,
         split_type: "percentage",
         split_value: input.percentageCharge / 100,

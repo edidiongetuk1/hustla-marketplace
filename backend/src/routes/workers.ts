@@ -137,6 +137,7 @@ export function workersRouter(ctx: AppContext): Router {
         accountNumber,
         percentageCharge: COMMISSION_PERCENT,
         phone: user.phone,
+        email: user.email,
         previousBankCode: current ? worker.bank_code : null,
       };
       let result = current ? await provider.updateSubaccount(current.code, current.ref, input) : null;

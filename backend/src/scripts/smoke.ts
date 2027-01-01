@@ -2226,6 +2226,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
       account_bank: "057",
       account_number: "0123456789",
       business_name: flwWorkerName,
+      business_email: "emeka@hustla.test",
       business_mobile: "08031110001",
       country: "NG",
       split_type: "percentage",
@@ -2279,6 +2280,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     assert.equal(flutterwaveState.subaccountUpdates[0].id, "101");
     assert.deepEqual(flutterwaveState.subaccountUpdates[0].payload, {
       business_name: flwWorkerName,
+      business_email: "emeka@hustla.test",
       account_number: "0123456780",
       split_type: "percentage",
       split_value: 0.1,
