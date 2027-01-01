@@ -28,9 +28,9 @@ interface ApiResponse {
 async function api(
   method: string,
   urlPath: string,
-  opts: { token?: string; body?: unknown; form?: FormData; base?: string } = {}
+  opts: { token?: string; body?: unknown; form?: FormData; base?: string; headers?: Record<string, string> } = {}
 ): Promise<ApiResponse> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   let body: RequestInit["body"] | undefined;
   if (opts.form) {
@@ -744,6 +744,7 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   const publicFetch = await fetch(publicUpload.body.url);
   assert.equal(publicFetch.status, 200);
   assert.equal(publicFetch.headers.get("content-type"), "image/png");
+  assert.equal(publicFetch.headers.get("x-content-type-options"), "nosniff");
 
   const idUpload = await api("POST", "/api/uploads", { token: newWorkerToken, form: pngForm("id", "nin.png") });
   assert.equal(idUpload.status, 200, JSON.stringify(idUpload.body));
@@ -763,7 +764,21 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
     })(),
   });
   expectError(badType, 400, "UPLOAD_FAILED");
-  ok("uploads: public portfolio photo served, private ID document not served, non-image rejected");
+
+  // A renamed non-image (HTML bytes declared as image/png) is rejected by magic-byte sniffing.
+  const disguised = await api("POST", "/api/uploads", {
+    token: newWorkerToken,
+    form: (() => {
+      const form = new FormData();
+      form.append("file", new File(["<html><script>alert(1)</script></html>"], "photo.png", { type: "image/png" }));
+      return form;
+    })(),
+  });
+  expectError(disguised, 400, "UPLOAD_FAILED");
+
+  // Customers cannot write to the private (ID document) storage area.
+  expectError(await api("POST", "/api/uploads", { token: adaToken, form: pngForm("id", "id.png") }), 403, "FORBIDDEN");
+  ok("uploads: public portfolio photo served with nosniff, private ID document not served, non-image and disguised file rejected");
 
   // Verification submission.
   expectError(
@@ -838,6 +853,22 @@ export async function runSmoke(overrides: Partial<Config> = {}): Promise<void> {
   assert.equal(adminMe.status, 200);
   assert.equal(adminMe.body.email, ADMIN_EMAIL);
   ok("admin login, admin-only token; user tokens rejected by admin endpoints and vice versa");
+
+  // Brute-force protection: 10 login attempts per IP per window, then 429 even with the right password.
+  const bruteIp = { "X-Forwarded-For": "203.0.113.77" };
+  for (let i = 0; i < 10; i++) {
+    const attempt = await api("POST", "/api/admin/login", {
+      headers: bruteIp,
+      body: { email: ADMIN_EMAIL, password: `wrong-${i}` },
+    });
+    expectError(attempt, 401, "INVALID_CREDENTIALS");
+  }
+  expectError(
+    await api("POST", "/api/admin/login", { headers: bruteIp, body: { email: ADMIN_EMAIL, password: ADMIN_PASS } }),
+    429,
+    "TOO_MANY_REQUESTS"
+  );
+  ok("admin login is rate-limited per IP (429 after 10 attempts)");
 
   // Overview stats mirror the database.
   const paidTotals = (await ctx.db.get<{ n: number; collected: number; commission: number; payouts: number }>(

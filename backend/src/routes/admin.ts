@@ -21,6 +21,7 @@ import type {
 } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
 import { signAdminToken } from "../lib/jwt.js";
+import { RateLimiter, clientIp } from "../lib/rate-limit.js";
 import { bodyOf, queryStr, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
 import { requireAdmin } from "../middleware/auth.js";
@@ -170,7 +171,13 @@ export function adminRouter(ctx: AppContext): Router {
   const { db, config, storage } = ctx;
 
   // --- Login (public) ---
+  const loginLimiter = new RateLimiter(10, 15 * 60 * 1000);
   router.post("/login", (req, res) => {
+    const limit = loginLimiter.hit(clientIp(req));
+    if (!limit.allowed) {
+      res.setHeader("Retry-After", String(limit.retryAfterSeconds));
+      fail("Too many login attempts. Please wait a few minutes and try again.", "TOO_MANY_REQUESTS", 429);
+    }
     const body = bodyOf(req);
     const email = str(body.email).trim().toLowerCase();
     const password = str(body.password);

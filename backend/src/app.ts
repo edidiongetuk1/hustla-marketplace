@@ -76,7 +76,13 @@ export async function createApp(config: Config = loadConfig()): Promise<HustlaAp
   const ctx = await createContext(config);
   const app = express();
   app.disable("x-powered-by");
+  // One reverse proxy hop (Vercel) in front of the API, so req.ip reflects the real caller.
+  app.set("trust proxy", 1);
   app.use(cors({ origin: config.corsOrigins }));
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    next();
+  });
   app.use(
     express.json({
       limit: "1mb",

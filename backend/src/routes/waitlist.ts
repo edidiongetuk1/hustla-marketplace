@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { AppContext } from "../context.js";
 import { isValidNgPhone, normalizePhone } from "../domain/format.js";
 import { fail } from "../lib/errors.js";
+import { RateLimiter, clientIp } from "../lib/rate-limit.js";
 import { bodyOf, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
 
@@ -12,8 +13,14 @@ async function positionOf(ctx: AppContext, id: number): Promise<number> {
 
 export function waitlistRouter(ctx: AppContext): Router {
   const router = Router();
+  const joinLimiter = new RateLimiter(30, 60 * 60 * 1000);
 
   router.post("/", async (req, res) => {
+    const limit = joinLimiter.hit(clientIp(req));
+    if (!limit.allowed) {
+      res.setHeader("Retry-After", String(limit.retryAfterSeconds));
+      fail("Too many signups from this connection. Please try again later.", "TOO_MANY_REQUESTS", 429);
+    }
     const body = bodyOf(req);
     const name = str(body.name).trim();
     if (name.length < 2) fail("Please tell us your name.");

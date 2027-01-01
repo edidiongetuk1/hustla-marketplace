@@ -6,6 +6,7 @@ import { pickAvatarColor } from "../domain/trades.js";
 import type { EmailOtpRow, Role, UserRow } from "../domain/types.js";
 import { fail } from "../lib/errors.js";
 import { nextSeq } from "../lib/db.js";
+import { RateLimiter, clientIp } from "../lib/rate-limit.js";
 import { signAuthToken, signSignupToken, verifySignupToken } from "../lib/jwt.js";
 import { bodyOf, str } from "../lib/request.js";
 import { nowIso } from "../lib/time.js";
@@ -32,11 +33,18 @@ function safeEqualHex(a: string, b: string): boolean {
 export function authRouter(ctx: AppContext): Router {
   const router = Router();
   const { db, config } = ctx;
+  const otpRequestLimiter = new RateLimiter(20, 15 * 60 * 1000);
+  const otpVerifyLimiter = new RateLimiter(30, 15 * 60 * 1000);
 
   router.post("/otp/request", async (req, res) => {
     const body = bodyOf(req);
     const rawEmail = str(body.email);
     if (!isValidEmail(rawEmail)) fail(EMAIL_ERROR);
+    const ipLimit = otpRequestLimiter.hit(clientIp(req));
+    if (!ipLimit.allowed) {
+      res.setHeader("Retry-After", String(ipLimit.retryAfterSeconds));
+      fail("Too many code requests from this connection. Please wait a few minutes and try again.", "TOO_MANY_REQUESTS", 429);
+    }
     const email = normalizeEmail(rawEmail);
     const now = Date.now();
     const existing = await db.get<EmailOtpRow>("SELECT * FROM email_otp_codes WHERE email = ?", [email]);
@@ -76,6 +84,11 @@ export function authRouter(ctx: AppContext): Router {
     const body = bodyOf(req);
     const rawEmail = str(body.email);
     if (!isValidEmail(rawEmail)) fail(EMAIL_ERROR);
+    const ipLimit = otpVerifyLimiter.hit(clientIp(req));
+    if (!ipLimit.allowed) {
+      res.setHeader("Retry-After", String(ipLimit.retryAfterSeconds));
+      fail("Too many verification attempts from this connection. Please wait a few minutes and try again.", "TOO_MANY_REQUESTS", 429);
+    }
     const email = normalizeEmail(rawEmail);
     const code = str(body.code).trim();
 
