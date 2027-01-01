@@ -107,14 +107,14 @@ flowchart TB
     PRIV[("private bucket")]
   end
 
-  B -->|"HTTPS + JWT; all input untrusted"| FE
-  FE -->|"HTTPS REST; CORS allowlist"| API
-  PV -->|"webhook; must present proof"| API
+  B -->|"HTTPS + JWT, all input untrusted"| FE
+  FE -->|"HTTPS REST, CORS allowlist"| API
+  PV -->|"webhook, must present proof"| API
   API -->|"key-authenticated HTTPS"| BR
   API -->|"key-authenticated HTTPS"| PV
   API -->|"pooler URI"| DB
   API -->|"service-role key — server only"| PUB
-  API -->|"service-role key — server only; never served"| PRIV
+  API -->|"service-role key — server only, never served"| PRIV
   ATK -.->|"blocked/limited by boundaries above"| FE
   ATK -.->|"rate-limited, signature-checked"| API
 ```

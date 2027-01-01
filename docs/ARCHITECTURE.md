@@ -362,7 +362,7 @@ erDiagram
   WORKERS ||--o{ REVIEWS : "about the worker"
 
   USERS {
-    text id PK "u_<seq> or u_ada / u_w1 / u_w3 (seed)"
+    text id PK "u_123 or u_ada / u_w1 / u_w3 (seed)"
     text name
     text email UK "normalised lowercase"
     text phone UK "E.164 +234..."
@@ -370,7 +370,7 @@ erDiagram
     text created_at
   }
   WORKERS {
-    text id PK "wk_<seq> (onboarding placeholder)"
+    text id PK "wk_123 (onboarding placeholder)"
     text user_id FK "nullable for demo seed rows"
     text name
     text trade_id "plumber | electrician | ... | other"
@@ -393,7 +393,7 @@ erDiagram
     text bank_name
     text account_number "worker-private"
     text account_name "resolved by provider"
-    text subaccounts "JSON: { provider: { code, ref } }"
+    text subaccounts "JSON map: provider to code + ref"
   }
   VERIFICATIONS {
     int id PK
@@ -401,13 +401,13 @@ erDiagram
     text id_type "NIN | DRIVERS_LICENSE | PASSPORT | VOTERS_CARD"
     text status "PENDING | VERIFIED | REJECTED"
     text note
-    text document_ref "private:<file> while PENDING, NULL after decision"
+    text document_ref "private file ref while PENDING, NULL after decision"
     text created_at
     text reviewed_at
   }
   BOOKINGS {
-    text id PK "b_<seq>"
-    text reference UK "HST-<seq>"
+    text id PK "b_123"
+    text reference UK "HST-123"
     text customer_id FK
     text customer_name
     text customer_phone
@@ -422,10 +422,19 @@ erDiagram
     int customer_budget "nullable"
     int agreed_price "nullable until accept"
     text status "lifecycle state"
-    text created_at, updated_at
-    text accepted_at, started_at, completed_at, paid_at, rated_at
-    text declined_at, cancelled_at, disputed_at
-    text cancel_reason, decline_reason, dispute_reason
+    text created_at
+    text updated_at
+    text accepted_at
+    text started_at
+    text completed_at
+    text paid_at
+    text rated_at
+    text declined_at
+    text cancelled_at
+    text disputed_at
+    text cancel_reason
+    text decline_reason
+    text dispute_reason
     text payment_reference
     text status_before_dispute
     text dispute_outcome "CUSTOMER | WORKER | DISMISSED"
@@ -433,7 +442,7 @@ erDiagram
     text resolved_at
   }
   REVIEWS {
-    text id PK "rev_<seq>"
+    text id PK "rev_123"
     text booking_id FK "nullable for seed"
     text worker_id FK
     text author_id
@@ -444,7 +453,7 @@ erDiagram
     text created_at
   }
   PAYMENTS {
-    text reference PK "PAY-<seq>"
+    text reference PK "PAY-123"
     text booking_id FK
     int amount "naira"
     int commission "round(10%)"
@@ -491,7 +500,7 @@ erDiagram
 ```mermaid
 stateDiagram-v2
   [*] --> REQUESTED : customer POST /bookings
-  REQUESTED --> ACCEPTED : worker accept (sets agreed_price)
+  REQUESTED --> ACCEPTED : worker accept, sets agreed_price
   REQUESTED --> DECLINED : worker decline
   REQUESTED --> CANCELLED : customer cancel
   ACCEPTED --> IN_PROGRESS : worker start
@@ -499,12 +508,12 @@ stateDiagram-v2
   ACCEPTED --> DISPUTED : either participant disputes
   IN_PROGRESS --> COMPLETED : worker complete
   IN_PROGRESS --> DISPUTED : dispute
-  COMPLETED --> PAID : payment confirmed (webhook or verify)
+  COMPLETED --> PAID : payment confirmed by webhook or verify
   COMPLETED --> DISPUTED : dispute
   PAID --> RATED : customer rates
   PAID --> DISPUTED : dispute
   RATED --> DISPUTED : dispute
-  DISPUTED --> ACCEPTED : admin resolves WORKER / DISMISSED (restore prior)
+  DISPUTED --> ACCEPTED : admin resolves WORKER or DISMISSED, restores prior
   DISPUTED --> IN_PROGRESS : restore prior
   DISPUTED --> COMPLETED : restore prior
   DISPUTED --> PAID : restore prior
@@ -610,7 +619,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  A["Signup as WORKER"] --> B["Placeholder worker row<br/>wk_<seq>, UNVERIFIED, not onboarded"]
+  A["Signup as WORKER"] --> B["Placeholder worker row<br/>wk_123, UNVERIFIED, not onboarded"]
   B --> C["Onboarding form:<br/>trade · bio (10–600) · area · lat/lng<br/>rate ≥ ₦500 · portfolio ≤ 8 · photo"]
   C --> D["PUT /api/workers/me<br/>validates trade, bio, area, coords, rate"]
   D --> E["onboarding_complete = TRUE"]
@@ -646,8 +655,8 @@ flowchart TB
   OK -->|no| X400["400 UPLOAD_FAILED"]
   OK -->|yes| TYPE["use sniffed MIME (ignores client claim)"]
   TYPE --> ST{"purpose = id?"}
-  ST -->|yes| PRIV["savePrivateImage → private bucket / private-uploads dir<br/>→ /private/<uuid>.<ext> (never served)"]
-  ST -->|no| PUB["saveImage → hustla-public bucket / uploads dir<br/>→ public URL /uploads/<uuid>.<ext>"]
+  ST -->|yes| PRIV["savePrivateImage → private bucket / private-uploads dir<br/>→ private/UUID.ext (never served)"]
+  ST -->|no| PUB["saveImage → hustla-public bucket / uploads dir<br/>→ public URL /uploads/UUID.ext"]
   PRIV --> RESP["{ url }"]
   PUB --> RESP
 ```
@@ -738,14 +747,14 @@ sequenceDiagram
   participant EXT as OSM tiles + OSRM router (browser only)
 
   U->>U: trade pick + area/GPS<br/>(last location remembered in localStorage)
-  U->>API: GET /api/workers/search?tradeId=&area= | &lat=&lng=&sort=nearest|rating|available
-  API->>API: validate trade; centre = coords (nearestArea label) or findArea(area) → 404 AREA_NOT_FOUND
+  U->>API: GET /api/workers/search with tradeId + area or lat/lng + sort=nearest|rating|available
+  API->>API: validate trade, centre = coords (nearestArea label) or findArea(area) → 404 AREA_NOT_FOUND
   API->>DB: SELECT * FROM workers WHERE verification_status='VERIFIED'<br/>AND onboarding_complete AND NOT suspended AND trade_id = ?
   API->>API: toSummary(): distanceKm (haversine from centre), rating avg/count,<br/>jobsCompleted (base + completed bookings), phone hidden
   API->>API: sort: nearest (distance) · rating (avg desc, then distance) · available
   API-->>U: { workers: WorkerSummary[], center }
   U->>EXT: fetch map tiles (Leaflet, OSM) + driving route (OSRM) for job map
-  Note over U,EXT: No Hustla API key; no user location sent to Hustla servers<br/>beyond the search request itself
+  Note over U,EXT: No Hustla API key, no user location sent to Hustla servers beyond the search request itself
 ```
 
 - **Nationwide coverage.** `DOMAIN: areas.ts` holds states + major cities; state names resolve to
@@ -774,7 +783,7 @@ sequenceDiagram
   participant W as Worker
 
   C->>API: POST /api/bookings { workerId, description, address, date, time, budget?, area?, lat?, lng? }
-  API->>API: role = CUSTOMER; worker VERIFIED ∧ onboarded ∧ ¬suspended
+  API->>API: role = CUSTOMER, worker VERIFIED and onboarded and not suspended
   API->>API: description 10–800 · address ≥ 5 · date ≥ today · HH:MM · budget null or ≥ ₦500 · pin bounds
   API->>DB: TX nextSeq → INSERT booking b_<seq> / HST-<seq> status REQUESTED
   API-->>C: booking view
@@ -836,22 +845,22 @@ sequenceDiagram
     FE->>API: POST /api/payments/initiate { bookingId }
   else several enabled
     C->>FE: "Choose how to pay" popup → tap Paystack or Flutterwave
-    FE->>API: POST /api/payments/initiate { bookingId, provider: "paystack" | "flutterwave" }
+    FE->>API: POST /api/payments/initiate { bookingId, provider: paystack or flutterwave }
   end
-  API->>API: participantBooking; caller = customer; status = COMPLETED; agreed_price present
+  API->>API: participantBooking · caller = customer · status = COMPLETED · agreed_price present
   API->>GW: get(provider) — must be enabled, else 400 INVALID_PROVIDER
   API->>DB: retire previous pending payment (→ abandoned) unless mock
-  API->>DB: TX nextSeq → INSERT payments PAY-<seq><br/>amount=price · commission=round(10%) · payout=amount−commission<br/>status=pending · provider=<chosen>
+  API->>DB: TX nextSeq → INSERT payments PAY-123<br/>amount=price · commission=round(10%) · payout=amount−commission<br/>status=pending · provider=chosen
   API->>DB: SELECT worker.subaccounts → code for this provider
-  API->>GW: provider.initiate({ reference, amountNaira, bookingId,<br/>customerEmail, customerName, subaccountCode, platformFeeKobo })
+  API->>GW: provider.initiate(reference, amountNaira, bookingId,<br/>customerEmail, customerName, subaccountCode, platformFeeKobo)
   alt subaccount exists
-    API->>P: create checkout WITH split<br/>Paystack: subaccount + bearer:"account" + transaction_charge(commission kobo)<br/>Flutterwave: subaccounts:[{ id, flat, commission naira }]
+    API->>P: create checkout WITH split<br/>Paystack: subaccount + bearer account + transaction_charge(commission kobo)<br/>Flutterwave: subaccounts list with flat commission naira
   else no subaccount
     API->>P: create checkout unsplit (manual settlement later)
   end
   P-->>API: { authorizationUrl, reference }
   alt provider rejects split (HTTP 4xx: stale/disabled subaccount)
-    API->>API: console.warn "[payments] split initialisation failed for <ref>; retrying without subaccount"
+    API->>API: console.warn "[payments] split initialisation failed for REF, retrying without subaccount"
     API->>P: retry checkout unsplit
   end
   API-->>FE: { authorizationUrl, reference, mock }
@@ -936,7 +945,7 @@ sequenceDiagram
   and Fast path — customer returns to the app
     P-->>FE: redirect to /payments/callback?reference=… (or tx_ref)
     FE->>V: POST /api/payments/verify { reference } (customer Bearer JWT)
-    V->>V: participantBooking; caller = customer
+    V->>V: participantBooking, caller = customer
     V->>DB: SELECT payment / booking
     alt already paid
       V-->>FE: booking view (PAID)
@@ -954,8 +963,8 @@ sequenceDiagram
       end
     end
   end
-  FE-->>FE: auto-refresh shows PAID; "Rate this job" appears
-  Note over P,DB: Both paths converge on the same guarded UPDATE … WHERE status='COMPLETED',<br/>so it is safe for webhook and verify to race or replay.
+  FE-->>FE: auto-refresh shows PAID and "Rate this job" appears
+  Note over P,DB: Both paths converge on the same guarded UPDATE WHERE status='COMPLETED', so webhook and verify can race or replay safely.
 ```
 
 **Invariants**
@@ -994,20 +1003,20 @@ sequenceDiagram
   API->>GW: listBanks() — cached 24 h per instance (intersection if multi-provider)
   API-->>W: 703+ supported banks
   W->>API: POST /api/workers/me/payout { bankCode, accountNumber (10 digits) }
-  API->>API: normalise digits; bank must be in list
+  API->>API: normalise digits, bank must be in list
   API->>GW: resolveAccount(accountNumber, bankCode) — every provider must resolve, else 422
   API->>DB: SELECT worker.subaccounts (existing map)
   loop for each enabled provider
     alt worker already has subaccount for this provider
-      API->>PS/FLW: updateSubaccount(code, ref, { businessName, bankCode, accountNumber,<br/>percentageCharge 10, phone, email, previousBankCode })
+      API->>GW: updateSubaccount(code, ref, businessName, bankCode, accountNumber,<br/>percentageCharge 10, phone, email, previousBankCode)
       Note over PS,FLW: null result ⇒ provider lost it or cannot move bank → create
     end
-    API->>PS/FLW: createSubaccount({ businessName, bankCode, accountNumber, percentageCharge 10, phone, email })
-    Note over API,FLW: Flutterwave requires business_email + business_mobile;<br/>duplicate "already exists" → lookup via GET /v3/subaccounts?account_bank=&account_number= and reuse
-    PS/FLW-->>API: { subaccountCode, subaccountRef, accountName }
+    API->>GW: createSubaccount(businessName, bankCode, accountNumber, percentageCharge 10, phone, email)
+    Note over API,FLW: Flutterwave requires business_email + business_mobile,<br/>duplicate "already exists" → lookup by account_bank + account_number and reuse
+    GW-->>API: subaccountCode, subaccountRef, accountName
   end
   API->>DB: UPDATE workers SET bank_code, bank_name, account_number (private),<br/>account_name, subaccounts = JSON map
-  API-->>W: profile with payout { bankCode, bankName, accountName,<br/>accountNumberMasked, ready: every provider has a code }
+  API-->>W: profile with payout bankCode, bankName, accountName,<br/>accountNumberMasked, ready = every provider has a code
 ```
 
 - **`ready` flag drives the UI.** `payoutAccountOf()` returns `ready: true` only when *every*
@@ -1043,7 +1052,7 @@ sequenceDiagram
   participant AD as Admin app
 
   U->>API: POST /api/bookings/:id/dispute { reason ≥ 5 chars }
-  API->>API: participantBooking; status ∈ ACCEPTED, IN_PROGRESS, COMPLETED, PAID, RATED
+  API->>API: participantBooking, status ∈ ACCEPTED, IN_PROGRESS, COMPLETED, PAID, RATED
   API->>DB: UPDATE booking SET status='DISPUTED',<br/>status_before_dispute=<previous status>, disputed_at, dispute_reason
   API-->>U: booking view (DISPUTED)
 
@@ -1198,33 +1207,33 @@ flowchart TB
   end
   subgraph Identity["Identity & session"]
     I1["Email OTP: HMAC-stored code, 5 min expiry,<br/>5 attempts, single-use, 30 s resend cooldown"]
-    I2["Per-IP rate limits: OTP 20/15 m & 30/15 m,<br/>admin login 10/15 m, waitlist 30/h"]
+    I2["Per-IP rate limits: OTP 20/15 m and 30/15 m,<br/>admin login 10/15 m, waitlist 30/h"]
     I3["Typed HS256 JWTs: auth 30 d · signup 30 m · admin 12 h<br/>(alg pinned, typ checked, user re-loaded per request)"]
     I4["Admin login: constant-time compare,<br/>prod boot guards (JWT ≥ 32, ADMIN_PASSWORD ≥ 8)"]
   end
   subgraph Authorization["Authorization & business guards"]
     A1["requireAuth · requireWorker · requireAdmin"]
     A2["participantBooking + exact-side checks on every booking action"]
-    A3["Booking state machine; verification states; suspension"]
+    A3["Booking state machine, verification states, suspension"]
     A4["Ownership-scoped reads (list endpoints filter by user id)"]
   end
   subgraph Money["Money integrity"]
     M1["Provider webhook proofs: Paystack HMAC-SHA512,<br/>Flutterwave verif-hash, constant-time"]
-    M2["Exact amount (kobo) + NGN currency checks; idempotent replay"]
+    M2["Exact amount (kobo) + NGN currency checks, idempotent replay"]
     M3["Provider attribution on settlement"]
     M4["Card data only on provider hosted checkout"]
-    M5["Paystack secret key: never sent to client; only API↔Paystack"]
+    M5["Paystack secret key: never sent to client, only API to Paystack"]
     M6["Subaccount split verified by /verify and webhook amount"]
   end
   subgraph Data["Data protection & privacy"]
     D1["Parameterised SQL everywhere (no string-built queries from input)"]
-    D2["Raw ID numbers never stored/logged; ID photo private,<br/>admin-only stream, deleted on decision"]
+    D2["Raw ID numbers never stored or logged, ID photo private,<br/>admin-only stream, deleted on decision"]
     D3["Uploads: memory storage, size cap, MIME allowlist,<br/>magic-byte sniffing, UUID filenames,<br/>ID purpose restricted to workers"]
-    D4["PII minimisation in views: phone/address/pin gated by<br/>booking state; bank masked; no bank in public views"]
-    D5["Errors: generic 500s, provider logs status+message only,<br/>no secrets in logs"]
+    D4["PII minimisation in views: phone/address/pin gated by<br/>booking state, bank masked, no bank in public views"]
+    D5["Errors: generic 500s, provider logs status + message only,<br/>no secrets in logs"]
   end
   subgraph Ops["Operations & secrets"]
-    O1["Secrets only in host env dashboard / local .env;<br/>repo has .env.example placeholders only;<br/>never in NEXT_PUBLIC_*"]
+    O1["Secrets only in host env dashboard / local .env,<br/>repo has .env.example placeholders only,<br/>never in NEXT_PUBLIC_*"]
     O2["Prod boot refuses unsafe config:<br/>short JWT, OTP_DEV_CODE, missing keys, weak admin"]
     O3["ALLOW_DEMO_APPROVE defaults off in prod"]
     O4["Webhook URL + secret hash/keys configured in provider dashboards"]
