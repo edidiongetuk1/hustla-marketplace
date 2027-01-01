@@ -10,6 +10,10 @@ The project is split into separate applications that talk only over HTTP:
 | API server | [`backend/`](backend) | 4000 | Node + TypeScript + Express. Auth, search, bookings, payments, uploads, verification, admin API. |
 | Admin app | [`admin/`](admin) | 3001 | Next.js back-office: ID verification queue, disputes, workers, bookings, payments. |
 
+**Documentation:** the full system design — every process, data model, deployment topology and
+security layer — is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); the threat model, controls,
+compliance and runbooks are in [`docs/SECURITY.md`](docs/SECURITY.md).
+
 ## Quick start (development)
 
 Three terminals, no external services or API keys needed:
@@ -98,7 +102,7 @@ Not in v1: in-app chat, native apps, live tracking, escrow, automated refunds.
 ## Checks
 
 ```bash
-cd backend  && pnpm typecheck && pnpm smoke && pnpm smoke:pg && pnpm build   # 47-check API contract test on SQLite and PostgreSQL
+cd backend  && pnpm typecheck && pnpm smoke && pnpm smoke:pg && pnpm build   # 48-check API contract test on SQLite and PostgreSQL
 cd frontend && npx tsc --noEmit && pnpm lint && pnpm build
 cd admin    && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 ```
