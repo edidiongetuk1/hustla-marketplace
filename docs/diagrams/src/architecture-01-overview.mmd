@@ -1,0 +1,42 @@
+flowchart LR
+  subgraph Clients["Client devices"]
+    C["Customer PWA<br/>(phone browser / installed PWA)"]
+    W["Worker PWA<br/>(same app, worker role)"]
+    A["Admin back-office<br/>(desktop browser)"]
+  end
+
+  subgraph Vercel["Vercel (free tier)"]
+    FE["<b>hustla-app</b><br/>Next.js PWA<br/>customer + worker UI"]
+    AD["<b>hustla-admin</b><br/>Next.js back-office<br/>verifications / disputes / ledger"]
+    API["<b>backend-13g4</b><br/>Node 22 + TypeScript + Express<br/>one serverless function<br/>routes / services / providers"]
+  end
+
+  subgraph Data["Managed data plane (Supabase free tier)"]
+    PG[("PostgreSQL<br/>(pooler connection)")]
+    SP["Storage: hustla-public<br/>(portfolio, avatars)"]
+    SV["Storage: hustla-private<br/>(ID documents, never served)"]
+  end
+
+  subgraph External["External services"]
+    BREVO["Brevo API<br/>transactional email (OTP)"]
+    PS["Paystack<br/>hosted checkout + subaccounts"]
+    FLW["Flutterwave<br/>hosted checkout + subaccounts"]
+    OSM["OpenStreetMap tiles<br/>+ OSRM public router"]
+  end
+
+  C -->|HTTPS| FE
+  W -->|HTTPS| FE
+  A -->|HTTPS| AD
+  FE -->|REST /api, Bearer JWT, CORS| API
+  AD -->|REST /api/admin, admin Bearer JWT, CORS| API
+  API --> PG
+  API --> SP
+  API --> SV
+  API -->|verify code email| BREVO
+  API -->|initiate / verify / subaccounts| PS
+  API -->|initiate / verify / subaccounts| FLW
+  PS -->|webhook: x-paystack-signature| API
+  FLW -->|webhook: verif-hash| API
+  C -.->|hosted checkout redirect| PS
+  C -.->|hosted checkout redirect| FLW
+  FE -.->|tiles + route, in-app only| OSM

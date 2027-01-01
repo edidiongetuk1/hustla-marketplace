@@ -1,0 +1,32 @@
+sequenceDiagram
+  autonumber
+  participant C as Customer
+  participant API as API
+  participant DB as Postgres
+  participant W as Worker
+
+  C->>API: POST /api/bookings { workerId, description, address, date, time, budget?, area?, lat?, lng? }
+  API->>API: role = CUSTOMER, worker VERIFIED and onboarded and not suspended
+  API->>API: description 10–800 · address ≥ 5 · date ≥ today · HH:MM · budget null or ≥ ₦500 · pin bounds
+  API->>DB: TX nextSeq → INSERT booking b_<seq> / HST-<seq> status REQUESTED
+  API-->>C: booking view
+  API-->>W: (visible via GET /api/bookings, auto-refreshed)
+
+  W->>API: POST /api/bookings/:id/accept { price ≥ 500 }
+  API->>DB: ACCEPTED, agreed_price = round(price), accepted_at
+  Note over C,W: address + customer phone + job pin now visible to the worker
+
+  W->>API: POST /api/bookings/:id/start
+  API->>DB: ACCEPTED → IN_PROGRESS, started_at
+
+  W->>API: POST /api/bookings/:id/complete
+  API->>DB: IN_PROGRESS → COMPLETED, completed_at
+
+  C->>API: POST /api/payments/initiate { bookingId, provider? } → see §7.7
+  C->>API: (provider checkout) → webhook / verify → COMPLETED → PAID (§7.8)
+
+  par Two-sided ratings
+    C->>API: POST /api/bookings/:id/rate { rating, comment? } → CUSTOMER_TO_WORKER, booking → RATED
+  and
+    W->>API: POST /api/bookings/:id/rate { rating, comment? } → WORKER_TO_CUSTOMER (booking stays PAID/RATED)
+  end

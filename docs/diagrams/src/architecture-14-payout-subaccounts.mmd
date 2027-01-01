@@ -1,0 +1,27 @@
+sequenceDiagram
+  autonumber
+  participant W as Worker (profile page)
+  participant API as API
+  participant GW as PaymentGateway
+  participant DB as Postgres
+  participant PS as Paystack (if enabled)
+  participant FLW as Flutterwave (if enabled)
+
+  W->>API: GET /api/workers/banks
+  API->>GW: listBanks() — cached 24 h per instance (intersection if multi-provider)
+  API-->>W: 703+ supported banks
+  W->>API: POST /api/workers/me/payout { bankCode, accountNumber (10 digits) }
+  API->>API: normalise digits, bank must be in list
+  API->>GW: resolveAccount(accountNumber, bankCode) — every provider must resolve, else 422
+  API->>DB: SELECT worker.subaccounts (existing map)
+  loop for each enabled provider
+    alt worker already has subaccount for this provider
+      API->>GW: updateSubaccount(code, ref, businessName, bankCode, accountNumber,<br/>percentageCharge 10, phone, email, previousBankCode)
+      Note over PS,FLW: null result ⇒ provider lost it or cannot move bank → create
+    end
+    API->>GW: createSubaccount(businessName, bankCode, accountNumber, percentageCharge 10, phone, email)
+    Note over API,FLW: Flutterwave requires business_email + business_mobile,<br/>duplicate "already exists" → lookup by account_bank + account_number and reuse
+    GW-->>API: subaccountCode, subaccountRef, accountName
+  end
+  API->>DB: UPDATE workers SET bank_code, bank_name, account_number (private),<br/>account_name, subaccounts = JSON map
+  API-->>W: profile with payout bankCode, bankName, accountName,<br/>accountNumberMasked, ready = every provider has a code

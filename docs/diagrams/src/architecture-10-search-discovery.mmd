@@ -1,0 +1,16 @@
+sequenceDiagram
+  autonumber
+  participant U as PWA (search / results)
+  participant API as API
+  participant DB as Postgres
+  participant EXT as OSM tiles + OSRM router (browser only)
+
+  U->>U: trade pick + area/GPS<br/>(last location remembered in localStorage)
+  U->>API: GET /api/workers/search with tradeId + area or lat/lng + sort=nearest|rating|available
+  API->>API: validate trade, centre = coords (nearestArea label) or findArea(area) → 404 AREA_NOT_FOUND
+  API->>DB: SELECT * FROM workers WHERE verification_status='VERIFIED'<br/>AND onboarding_complete AND NOT suspended AND trade_id = ?
+  API->>API: toSummary(): distanceKm (haversine from centre), rating avg/count,<br/>jobsCompleted (base + completed bookings), phone hidden
+  API->>API: sort: nearest (distance) · rating (avg desc, then distance) · available
+  API-->>U: { workers: WorkerSummary[], center }
+  U->>EXT: fetch map tiles (Leaflet, OSM) + driving route (OSRM) for job map
+  Note over U,EXT: No Hustla API key, no user location sent to Hustla servers beyond the search request itself

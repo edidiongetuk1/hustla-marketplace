@@ -1,0 +1,35 @@
+sequenceDiagram
+  autonumber
+  participant App as PWA (login page)
+  participant API as Express API
+  participant RL as IP rate limiter
+  participant DB as Postgres
+  participant Mail as Brevo
+
+  App->>API: POST /api/auth/otp/request { email }
+  API->>API: validate + normalise email (trim, lowercase)
+  API->>RL: hit(clientIp) — 20 per 15 min
+  RL-->>API: allowed
+  API->>DB: SELECT email_otp_codes WHERE email
+  API->>API: cooldown check (30 s since last_sent_at)
+  API->>API: code = randomInt(0..999999) padded to 6 digits
+  API->>Mail: send OTP email (Brevo transactional API)
+  Mail-->>API: accepted
+  API->>DB: UPSERT email_otp_codes (hash, expiry +5 min, attempts=0, last_sent_at)
+  API-->>App: { sent: true, expiresInSeconds: 300 }
+
+  App->>API: POST /api/auth/otp/verify { email, code }
+  API->>RL: hit(clientIp) — 30 per 15 min
+  API->>DB: SELECT email_otp_codes WHERE email
+  API->>API: expiry · attempts < 5 · timingSafeEqual(hash, HMAC(jwtSecret, email:code))
+  API->>DB: DELETE email_otp_codes WHERE email (single-use)
+  alt existing user
+    API-->>App: { status: AUTHENTICATED, token: auth JWT (30 d), user }
+  else new email
+    API-->>App: { status: NEEDS_PROFILE, signupToken: signup JWT (30 min) }
+    App->>API: POST /api/auth/signup/complete { signupToken, name, phone, role }
+    API->>API: verify signup JWT (typ=signup), validate name/phone/role
+    API->>DB: phone uniqueness → 409 PHONE_IN_USE
+    API->>DB: TX: INSERT users (+ placeholder workers row if WORKER)
+    API-->>App: { token: auth JWT, user }
+  end

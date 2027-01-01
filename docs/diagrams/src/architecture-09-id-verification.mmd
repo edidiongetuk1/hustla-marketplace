@@ -1,0 +1,39 @@
+sequenceDiagram
+  autonumber
+  participant W as Worker
+  participant API as API
+  participant IV as IdVerificationProvider
+  participant DB as Postgres
+  participant ST as Storage (private)
+  participant AD as Admin app
+
+  W->>API: POST /api/uploads purpose=id → { url: /private/<file> }
+  API->>ST: savePrivateImage(bytes, sniffed mime)
+  W->>API: POST /api/workers/me/verification { idType, idNumber, documentUrl }
+  API->>API: onboarding complete? idType valid? idNumber 6–20 alnum?
+  API->>IV: verify({ workerId, idType, idNumber, documentUrl })
+  Note over API,IV: idNumber stays in memory — never logged, never stored
+  alt provider = manual (production default)
+    IV-->>API: { status: PENDING }
+    API->>DB: TX: delete old PENDING rows · INSERT verification(document_ref = private ref)<br/>workers.verification_status = PENDING
+    API->>ST: delete documents of any replaced pending rows
+  else provider = auto (demo/integration)
+    IV-->>API: { status: VERIFIED | REJECTED }
+    API->>DB: TX: INSERT final verification (document_ref = NULL)
+    API->>ST: delete the uploaded document immediately
+  end
+  API-->>W: worker profile (verification_status shown)
+
+  AD->>API: GET /api/admin/verifications?status=PENDING (admin JWT)
+  AD->>API: GET /api/admin/verifications/:id/document
+  API->>ST: readPrivateRef(document_ref)
+  API-->>AD: image bytes (Content-Type, inline, no-store, nosniff)
+  alt Approve
+    AD->>API: POST /verifications/:id/approve
+    API->>DB: TX: verification VERIFIED, document_ref=NULL<br/>workers.verification_status = VERIFIED
+    API->>ST: removeRef(document_ref)
+  else Reject
+    AD->>API: POST /verifications/:id/reject { note 3–300 chars }
+    API->>DB: TX: verification REJECTED + note, document_ref=NULL<br/>workers.verification_status = REJECTED (worker can resubmit)
+    API->>ST: removeRef(document_ref)
+  end

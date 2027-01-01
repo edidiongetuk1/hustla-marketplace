@@ -79,50 +79,7 @@ shared database connection between apps, no shared session, no server-rendered c
 customer/worker PWA and the admin back-office are independent Next.js projects that talk to one
 Express API.
 
-```mermaid
-flowchart LR
-  subgraph Clients["Client devices"]
-    C["Customer PWA<br/>(phone browser / installed PWA)"]
-    W["Worker PWA<br/>(same app, worker role)"]
-    A["Admin back-office<br/>(desktop browser)"]
-  end
-
-  subgraph Vercel["Vercel (free tier)"]
-    FE["<b>hustla-app</b><br/>Next.js PWA<br/>customer + worker UI"]
-    AD["<b>hustla-admin</b><br/>Next.js back-office<br/>verifications / disputes / ledger"]
-    API["<b>backend-13g4</b><br/>Node 22 + TypeScript + Express<br/>one serverless function<br/>routes / services / providers"]
-  end
-
-  subgraph Data["Managed data plane (Supabase free tier)"]
-    PG[("PostgreSQL<br/>(pooler connection)")]
-    SP["Storage: hustla-public<br/>(portfolio, avatars)"]
-    SV["Storage: hustla-private<br/>(ID documents, never served)"]
-  end
-
-  subgraph External["External services"]
-    BREVO["Brevo API<br/>transactional email (OTP)"]
-    PS["Paystack<br/>hosted checkout + subaccounts"]
-    FLW["Flutterwave<br/>hosted checkout + subaccounts"]
-    OSM["OpenStreetMap tiles<br/>+ OSRM public router"]
-  end
-
-  C -->|HTTPS| FE
-  W -->|HTTPS| FE
-  A -->|HTTPS| AD
-  FE -->|REST /api, Bearer JWT, CORS| API
-  AD -->|REST /api/admin, admin Bearer JWT, CORS| API
-  API --> PG
-  API --> SP
-  API --> SV
-  API -->|verify code email| BREVO
-  API -->|initiate / verify / subaccounts| PS
-  API -->|initiate / verify / subaccounts| FLW
-  PS -->|webhook: x-paystack-signature| API
-  FLW -->|webhook: verif-hash| API
-  C -.->|hosted checkout redirect| PS
-  C -.->|hosted checkout redirect| FLW
-  FE -.->|tiles + route, in-app only| OSM
-```
+![Architecture at a glance: client apps, the Express API, managed data plane and external services](diagrams/architecture-01-overview.svg)
 
 **Design principles that show up everywhere in the code:**
 
@@ -249,38 +206,7 @@ admin/src/
 
 ### 4.1 Production layout
 
-```mermaid
-flowchart TB
-  subgraph Users
-    U1["Customer / Worker<br/>phone, PWA"]
-    U2["Admin<br/>desktop"]
-  end
-
-  subgraph Vercel["Vercel — 3 projects, auto-deployed from GitHub main"]
-    P1["<b>hustla-app</b><br/>Next.js build + static assets + edge headers"]
-    P2["<b>hustla-admin</b><br/>Next.js build + static assets + edge headers"]
-    P3["<b>backend-13g4</b><br/>api/index.js → dist/app.js<br/>maxDuration 30 s · body cap 4.5 MB"]
-  end
-
-  subgraph Supabase
-    DB[("Postgres (pooler)<br/>9 tables + indexes")]
-    PUB[("hustla-public bucket<br/>public read")]
-    PRIV[("hustla-private bucket<br/>no public access")]
-  end
-
-  U1 -->|HTTPS| P1
-  U2 -->|HTTPS| P2
-  P1 -->|HTTPS JSON + CORS| P3
-  P2 -->|HTTPS JSON + CORS| P3
-  P3 -->|pg pool| DB
-  P3 -->|service-role key| PUB
-  P3 -->|service-role key| PRIV
-  P3 -->|"email API key"| Brevo["Brevo"]
-  P3 -->|"secret key"| Paystack["Paystack"]
-  P3 -->|"secret key + hash"| Flutterwave["Flutterwave"]
-  Paystack -->|"POST /api/payments/webhook"| P3
-  Flutterwave -->|"POST /api/payments/webhook"| P3
-```
+![Production deployment layout across Vercel and Supabase](diagrams/architecture-02-production-layout.svg)
 
 - **Git flow.** Pushing to `main` auto-deploys all three projects; each delivery is tagged
   (`v0.1.0 … v0.12.0`) and the tag + commit are the release record. Vercel env changes require a
@@ -315,26 +241,7 @@ flowchart TB
 Every request to the API — web, admin, webhook or health check — passes through the same
 middleware pipeline in [`backend/src/app.ts`](../backend/src/app.ts):
 
-```mermaid
-flowchart TB
-  REQ["Incoming request"] --> TP["trust proxy = 1<br/>(req.ip = real caller behind Vercel)"]
-  TP --> CORS["cors({ origin: corsOrigins })<br/>frontend, admin, CORS_ORIGINS"]
-  CORS --> HDR["X-Content-Type-Options: nosniff<br/>(every response)"]
-  HDR --> JSON["express.json limit 1 MB<br/>captures rawBody for webhook signatures"]
-  JSON --> STATIC["/uploads static (public images only;<br/>private/ is a different directory, never served)"]
-  STATIC --> R{"Route prefix"}
-  R -->|/api/health| H["Provider self-report"]
-  R -->|/api/waitlist| WL["Waitlist router"]
-  R -->|/api/auth| AU["Auth router<br/>OTP request/verify · signup · /me"]
-  R -->|/api/me| ME["Profile router"]
-  R -->|/api/workers| WK["Workers router<br/>public search/profile + auth /me/*"]
-  R -->|/api/bookings| BK["Bookings router<br/>participant + state-machine guarded"]
-  R -->|/api/payments| PY["Payments router<br/>public webhook/providers + auth initiate/verify"]
-  R -->|/api/uploads| UP["Uploads router<br/>image sniffing → public or private"]
-  R -->|/api/admin| AD["Admin router<br/>public login + requireAdmin rest"]
-  R -->|anything else| NF["404 JSON NOT_FOUND"]
-  H & WL & AU & ME & WK & BK & PY & UP & AD --> ERR["errorHandler<br/>ApiError → JSON · multer → 400 · bad JSON → 400<br/>unexpected → log + generic 500"]
-```
+![Runtime request lifecycle: the middleware pipeline every API request passes through](diagrams/architecture-03-request-lifecycle.svg)
 
 **Error envelope.** Every failure is `{ "error": { "code": "MACHINE_CODE", "message": "human text" } }`.
 Internal errors log `[error] METHOD url <stack>` server-side and return a generic message — stack
@@ -351,135 +258,7 @@ human-readable in support conversations and collision-free under concurrency.
 
 ### 6.1 Entity-relationship diagram
 
-```mermaid
-erDiagram
-  USERS ||--o| WORKERS : "worker account (user_id)"
-  WORKERS ||--o{ VERIFICATIONS : "ID submissions"
-  WORKERS ||--o{ BOOKINGS : "receives"
-  USERS ||--o{ BOOKINGS : "creates (customer_id)"
-  BOOKINGS ||--o{ PAYMENTS : "payment attempts"
-  BOOKINGS ||--o{ REVIEWS : "two-sided reviews"
-  WORKERS ||--o{ REVIEWS : "about the worker"
-
-  USERS {
-    text id PK "u_123 or u_ada / u_w1 / u_w3 (seed)"
-    text name
-    text email UK "normalised lowercase"
-    text phone UK "E.164 +234..."
-    text role "CUSTOMER | WORKER"
-    text created_at
-  }
-  WORKERS {
-    text id PK "wk_123 (onboarding placeholder)"
-    text user_id FK "nullable for demo seed rows"
-    text name
-    text trade_id "plumber | electrician | ... | other"
-    text bio
-    text area
-    real lat
-    real lng
-    int rate_from "naira, >= 500"
-    boolean available
-    text photo_url
-    text avatar_color
-    text portfolio "JSON array <= 8 items"
-    text member_since
-    text verification_status "UNVERIFIED | PENDING | VERIFIED | REJECTED"
-    text verification_note
-    boolean onboarding_complete
-    boolean suspended
-    int jobs_completed_base
-    text bank_code
-    text bank_name
-    text account_number "worker-private"
-    text account_name "resolved by provider"
-    text subaccounts "JSON map: provider to code + ref"
-  }
-  VERIFICATIONS {
-    int id PK
-    text worker_id FK
-    text id_type "NIN | DRIVERS_LICENSE | PASSPORT | VOTERS_CARD"
-    text status "PENDING | VERIFIED | REJECTED"
-    text note
-    text document_ref "private file ref while PENDING, NULL after decision"
-    text created_at
-    text reviewed_at
-  }
-  BOOKINGS {
-    text id PK "b_123"
-    text reference UK "HST-123"
-    text customer_id FK
-    text customer_name
-    text customer_phone
-    text worker_id FK
-    text description
-    text area
-    text address
-    real lat "optional job pin (6 dp)"
-    real lng
-    text scheduled_date "YYYY-MM-DD"
-    text scheduled_time "HH:MM"
-    int customer_budget "nullable"
-    int agreed_price "nullable until accept"
-    text status "lifecycle state"
-    text created_at
-    text updated_at
-    text accepted_at
-    text started_at
-    text completed_at
-    text paid_at
-    text rated_at
-    text declined_at
-    text cancelled_at
-    text disputed_at
-    text cancel_reason
-    text decline_reason
-    text dispute_reason
-    text payment_reference
-    text status_before_dispute
-    text dispute_outcome "CUSTOMER | WORKER | DISMISSED"
-    text dispute_note
-    text resolved_at
-  }
-  REVIEWS {
-    text id PK "rev_123"
-    text booking_id FK "nullable for seed"
-    text worker_id FK
-    text author_id
-    text author_name
-    int rating "1..5 integer"
-    text comment "<= 500 chars"
-    text direction "CUSTOMER_TO_WORKER | WORKER_TO_CUSTOMER"
-    text created_at
-  }
-  PAYMENTS {
-    text reference PK "PAY-123"
-    text booking_id FK
-    int amount "naira"
-    int commission "round(10%)"
-    int payout "amount - commission"
-    text status "pending | paid | failed | abandoned"
-    text provider "paystack | flutterwave | mock | seed"
-    text created_at
-    text paid_at
-  }
-  WAITLIST {
-    int id PK
-    text name
-    text phone UK
-    text role
-    text area
-    text trade_id
-    text created_at
-  }
-  EMAIL_OTP_CODES {
-    text email PK
-    text code_hash "HMAC-SHA256(jwtSecret, email:code)"
-    int expires_at "epoch ms"
-    int attempts "0..5"
-    int last_sent_at "epoch ms (resend cooldown)"
-  }
-```
+![Entity-relationship diagram of the database schema](diagrams/architecture-04-er-diagram.svg)
 
 ### 6.2 Table-by-table notes
 
@@ -497,32 +276,7 @@ erDiagram
 
 ### 6.3 Booking status machine
 
-```mermaid
-stateDiagram-v2
-  [*] --> REQUESTED : customer POST /bookings
-  REQUESTED --> ACCEPTED : worker accept, sets agreed_price
-  REQUESTED --> DECLINED : worker decline
-  REQUESTED --> CANCELLED : customer cancel
-  ACCEPTED --> IN_PROGRESS : worker start
-  ACCEPTED --> CANCELLED : customer cancel
-  ACCEPTED --> DISPUTED : either participant disputes
-  IN_PROGRESS --> COMPLETED : worker complete
-  IN_PROGRESS --> DISPUTED : dispute
-  COMPLETED --> PAID : payment confirmed by webhook or verify
-  COMPLETED --> DISPUTED : dispute
-  PAID --> RATED : customer rates
-  PAID --> DISPUTED : dispute
-  RATED --> DISPUTED : dispute
-  DISPUTED --> ACCEPTED : admin resolves WORKER or DISMISSED, restores prior
-  DISPUTED --> IN_PROGRESS : restore prior
-  DISPUTED --> COMPLETED : restore prior
-  DISPUTED --> PAID : restore prior
-  DISPUTED --> RATED : restore prior
-  DISPUTED --> CANCELLED : admin resolves CUSTOMER
-  DECLINED --> [*]
-  CANCELLED --> [*]
-  RATED --> [*]
-```
+![Booking status state machine](diagrams/architecture-05-booking-state-machine.svg)
 
 **Who may perform each transition** (enforced by `participantBooking` + role check in
 [`backend/src/routes/bookings.ts`](../backend/src/routes/bookings.ts)):
@@ -552,43 +306,7 @@ enforced and the failure behaviour. Every HTTP call goes through the pipeline in
 **Goal:** passwordless authentication with one email verification step for both new and returning
 users; the same verified email becomes the identity for customers, workers and (later) receipts.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant App as PWA (login page)
-  participant API as Express API
-  participant RL as IP rate limiter
-  participant DB as Postgres
-  participant Mail as Brevo
-
-  App->>API: POST /api/auth/otp/request { email }
-  API->>API: validate + normalise email (trim, lowercase)
-  API->>RL: hit(clientIp) — 20 per 15 min
-  RL-->>API: allowed
-  API->>DB: SELECT email_otp_codes WHERE email
-  API->>API: cooldown check (30 s since last_sent_at)
-  API->>API: code = randomInt(0..999999) padded to 6 digits
-  API->>Mail: send OTP email (Brevo transactional API)
-  Mail-->>API: accepted
-  API->>DB: UPSERT email_otp_codes (hash, expiry +5 min, attempts=0, last_sent_at)
-  API-->>App: { sent: true, expiresInSeconds: 300 }
-
-  App->>API: POST /api/auth/otp/verify { email, code }
-  API->>RL: hit(clientIp) — 30 per 15 min
-  API->>DB: SELECT email_otp_codes WHERE email
-  API->>API: expiry · attempts < 5 · timingSafeEqual(hash, HMAC(jwtSecret, email:code))
-  API->>DB: DELETE email_otp_codes WHERE email (single-use)
-  alt existing user
-    API-->>App: { status: AUTHENTICATED, token: auth JWT (30 d), user }
-  else new email
-    API-->>App: { status: NEEDS_PROFILE, signupToken: signup JWT (30 min) }
-    App->>API: POST /api/auth/signup/complete { signupToken, name, phone, role }
-    API->>API: verify signup JWT (typ=signup), validate name/phone/role
-    API->>DB: phone uniqueness → 409 PHONE_IN_USE
-    API->>DB: TX: INSERT users (+ placeholder workers row if WORKER)
-    API-->>App: { token: auth JWT, user }
-  end
-```
+![Email OTP login and signup sequence](diagrams/architecture-06-otp-login.svg)
 
 **Details and invariants**
 
@@ -617,16 +335,7 @@ sequenceDiagram
 
 **Goal:** turn a fresh `WORKER` account (placeholder worker row with empty fields, `onboarding_complete = false`) into a presentable profile ready for ID verification.
 
-```mermaid
-flowchart LR
-  A["Signup as WORKER"] --> B["Placeholder worker row<br/>wk_123, UNVERIFIED, not onboarded"]
-  B --> C["Onboarding form:<br/>trade · bio (10–600) · area · lat/lng<br/>rate ≥ ₦500 · portfolio ≤ 8 · photo"]
-  C --> D["PUT /api/workers/me<br/>validates trade, bio, area, coords, rate"]
-  D --> E["onboarding_complete = TRUE"]
-  E --> F["Still invisible to customers:<br/>verification_status = UNVERIFIED"]
-  F --> G["ID verification → PENDING → admin VERIFIED"]
-  G --> H["Searchable + bookable"]
-```
+![Worker onboarding flow](diagrams/architecture-07-worker-onboarding.svg)
 
 - Trade is one of 13 (`plumber, electrician, tailor, mechanic, carpenter, painter, cleaner,
   ac-technician, generator-repair, tiler, hairdresser, barber, other`).
@@ -642,24 +351,7 @@ flowchart LR
 
 **Goal:** accept photos for profiles/portfolio and ID documents safely, keeping ID documents private.
 
-```mermaid
-flowchart TB
-  R["POST /api/uploads (auth required)"] --> M["multer memoryStorage<br/>1 file · size ≤ MAX_UPLOAD_MB (3 MB)"]
-  M --> F["fileFilter: declared MIME ∈ image/jpeg, png, webp, gif"]
-  F --> P{"purpose"}
-  P -->|"id"| RW{"req.user.role = WORKER?"}
-  RW -->|no| X403["403 FORBIDDEN"]
-  RW -->|yes| SNIFF
-  P -->|"portfolio (default)"| SNIFF
-  SNIFF["detectImageType(buffer)<br/>magic bytes: JPEG / PNG / GIF / WEBP"] --> OK{"valid signature?"}
-  OK -->|no| X400["400 UPLOAD_FAILED"]
-  OK -->|yes| TYPE["use sniffed MIME (ignores client claim)"]
-  TYPE --> ST{"purpose = id?"}
-  ST -->|yes| PRIV["savePrivateImage → private bucket / private-uploads dir<br/>→ private/UUID.ext (never served)"]
-  ST -->|no| PUB["saveImage → hustla-public bucket / uploads dir<br/>→ public URL /uploads/UUID.ext"]
-  PRIV --> RESP["{ url }"]
-  PUB --> RESP
-```
+![Uploads pipeline: MIME allowlist, magic-byte sniffing, private and public storage](diagrams/architecture-08-uploads-pipeline.svg)
 
 - **Three layers of validation.** Declared MIME allowlist → server-side magic-byte sniffing →
   extension derived from the *detected* type and filename is a random UUID (no path traversal, no
@@ -678,47 +370,7 @@ flowchart TB
 human — while storing the minimum possible data and deleting the ID photo as soon as a decision
 is recorded.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant W as Worker
-  participant API as API
-  participant IV as IdVerificationProvider
-  participant DB as Postgres
-  participant ST as Storage (private)
-  participant AD as Admin app
-
-  W->>API: POST /api/uploads purpose=id → { url: /private/<file> }
-  API->>ST: savePrivateImage(bytes, sniffed mime)
-  W->>API: POST /api/workers/me/verification { idType, idNumber, documentUrl }
-  API->>API: onboarding complete? idType valid? idNumber 6–20 alnum?
-  API->>IV: verify({ workerId, idType, idNumber, documentUrl })
-  Note over API,IV: idNumber stays in memory — never logged, never stored
-  alt provider = manual (production default)
-    IV-->>API: { status: PENDING }
-    API->>DB: TX: delete old PENDING rows · INSERT verification(document_ref = private ref)<br/>workers.verification_status = PENDING
-    API->>ST: delete documents of any replaced pending rows
-  else provider = auto (demo/integration)
-    IV-->>API: { status: VERIFIED | REJECTED }
-    API->>DB: TX: INSERT final verification (document_ref = NULL)
-    API->>ST: delete the uploaded document immediately
-  end
-  API-->>W: worker profile (verification_status shown)
-
-  AD->>API: GET /api/admin/verifications?status=PENDING (admin JWT)
-  AD->>API: GET /api/admin/verifications/:id/document
-  API->>ST: readPrivateRef(document_ref)
-  API-->>AD: image bytes (Content-Type, inline, no-store, nosniff)
-  alt Approve
-    AD->>API: POST /verifications/:id/approve
-    API->>DB: TX: verification VERIFIED, document_ref=NULL<br/>workers.verification_status = VERIFIED
-    API->>ST: removeRef(document_ref)
-  else Reject
-    AD->>API: POST /verifications/:id/reject { note 3–300 chars }
-    API->>DB: TX: verification REJECTED + note, document_ref=NULL<br/>workers.verification_status = REJECTED (worker can resubmit)
-    API->>ST: removeRef(document_ref)
-  end
-```
+![ID verification and admin review sequence](diagrams/architecture-09-id-verification.svg)
 
 - **Only one live submission per worker.** Resubmitting deletes earlier pending rows and their
   files; the worker's status is overwritten with the new result.
@@ -738,24 +390,7 @@ sequenceDiagram
 
 **Goal:** find verified workers near a location, quickly and with zero API keys.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant U as PWA (search / results)
-  participant API as API
-  participant DB as Postgres
-  participant EXT as OSM tiles + OSRM router (browser only)
-
-  U->>U: trade pick + area/GPS<br/>(last location remembered in localStorage)
-  U->>API: GET /api/workers/search with tradeId + area or lat/lng + sort=nearest|rating|available
-  API->>API: validate trade, centre = coords (nearestArea label) or findArea(area) → 404 AREA_NOT_FOUND
-  API->>DB: SELECT * FROM workers WHERE verification_status='VERIFIED'<br/>AND onboarding_complete AND NOT suspended AND trade_id = ?
-  API->>API: toSummary(): distanceKm (haversine from centre), rating avg/count,<br/>jobsCompleted (base + completed bookings), phone hidden
-  API->>API: sort: nearest (distance) · rating (avg desc, then distance) · available
-  API-->>U: { workers: WorkerSummary[], center }
-  U->>EXT: fetch map tiles (Leaflet, OSM) + driving route (OSRM) for job map
-  Note over U,EXT: No Hustla API key, no user location sent to Hustla servers beyond the search request itself
-```
+![Search and discovery sequence](diagrams/architecture-10-search-discovery.svg)
 
 - **Nationwide coverage.** `DOMAIN: areas.ts` holds states + major cities; state names resolve to
   their main city (`FCT` → Abuja, `Cross River` → Calabar, etc.).
@@ -774,40 +409,7 @@ sequenceDiagram
 **Goal:** a transparent, state-guarded job flow from request to rating, where each side can only do
 what the state machine allows.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Customer
-  participant API as API
-  participant DB as Postgres
-  participant W as Worker
-
-  C->>API: POST /api/bookings { workerId, description, address, date, time, budget?, area?, lat?, lng? }
-  API->>API: role = CUSTOMER, worker VERIFIED and onboarded and not suspended
-  API->>API: description 10–800 · address ≥ 5 · date ≥ today · HH:MM · budget null or ≥ ₦500 · pin bounds
-  API->>DB: TX nextSeq → INSERT booking b_<seq> / HST-<seq> status REQUESTED
-  API-->>C: booking view
-  API-->>W: (visible via GET /api/bookings, auto-refreshed)
-
-  W->>API: POST /api/bookings/:id/accept { price ≥ 500 }
-  API->>DB: ACCEPTED, agreed_price = round(price), accepted_at
-  Note over C,W: address + customer phone + job pin now visible to the worker
-
-  W->>API: POST /api/bookings/:id/start
-  API->>DB: ACCEPTED → IN_PROGRESS, started_at
-
-  W->>API: POST /api/bookings/:id/complete
-  API->>DB: IN_PROGRESS → COMPLETED, completed_at
-
-  C->>API: POST /api/payments/initiate { bookingId, provider? } → see §7.7
-  C->>API: (provider checkout) → webhook / verify → COMPLETED → PAID (§7.8)
-
-  par Two-sided ratings
-    C->>API: POST /api/bookings/:id/rate { rating, comment? } → CUSTOMER_TO_WORKER, booking → RATED
-  and
-    W->>API: POST /api/bookings/:id/rate { rating, comment? } → WORKER_TO_CUSTOMER (booking stays PAID/RATED)
-  end
-```
+![Booking lifecycle sequence](diagrams/architecture-11-booking-lifecycle.svg)
 
 - **Alternate paths:** decline (worker, `REQUESTED`, optional reason), cancel (customer,
   `REQUESTED`/`ACCEPTED`, optional reason), dispute (either participant from
@@ -828,44 +430,7 @@ sequenceDiagram
 worker has a payout account at that provider — split 90 % to the worker's bank and 10 % to Hustla
 at charge time.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Customer (booking page)
-  participant FE as PWA
-  participant API as API
-  participant DB as Postgres
-  participant GW as PaymentGateway (enabled providers)
-  participant P as Chosen provider (Paystack or Flutterwave)
-
-  C->>FE: Tap "Pay ₦X now"
-  FE->>API: GET /api/payments/providers (public)
-  API-->>FE: { providers: [{ id, label }, …] }
-  alt one provider enabled
-    FE->>API: POST /api/payments/initiate { bookingId }
-  else several enabled
-    C->>FE: "Choose how to pay" popup → tap Paystack or Flutterwave
-    FE->>API: POST /api/payments/initiate { bookingId, provider: paystack or flutterwave }
-  end
-  API->>API: participantBooking · caller = customer · status = COMPLETED · agreed_price present
-  API->>GW: get(provider) — must be enabled, else 400 INVALID_PROVIDER
-  API->>DB: retire previous pending payment (→ abandoned) unless mock
-  API->>DB: TX nextSeq → INSERT payments PAY-123<br/>amount=price · commission=round(10%) · payout=amount−commission<br/>status=pending · provider=chosen
-  API->>DB: SELECT worker.subaccounts → code for this provider
-  API->>GW: provider.initiate(reference, amountNaira, bookingId,<br/>customerEmail, customerName, subaccountCode, platformFeeKobo)
-  alt subaccount exists
-    API->>P: create checkout WITH split<br/>Paystack: subaccount + bearer account + transaction_charge(commission kobo)<br/>Flutterwave: subaccounts list with flat commission naira
-  else no subaccount
-    API->>P: create checkout unsplit (manual settlement later)
-  end
-  P-->>API: { authorizationUrl, reference }
-  alt provider rejects split (HTTP 4xx: stale/disabled subaccount)
-    API->>API: console.warn "[payments] split initialisation failed for REF, retrying without subaccount"
-    API->>P: retry checkout unsplit
-  end
-  API-->>FE: { authorizationUrl, reference, mock }
-  FE->>P: redirect/browser to hosted checkout (card data never touches Hustla)
-```
+![Payment initiation with 90/10 split payouts](diagrams/architecture-12-payment-initiation.svg)
 
 **Money rules** (`backend/src/domain/money.ts`):
 
@@ -908,64 +473,7 @@ subaccount existed (or during a split fallback) is unsplit and settled manually 
 **Goal:** a payment becomes `paid` exactly once, only when the provider confirms the exact amount in
 NGN, no matter how the customer left the checkout.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant P as Provider (Paystack / Flutterwave)
-  participant API as API (/api/payments/webhook)
-  participant GW as PaymentGateway
-  participant DB as Postgres
-  participant FE as PWA (/payments/callback)
-  participant V as API (/api/payments/verify)
-
-  par Authoritative path — server-to-server webhook
-    P->>API: POST /api/payments/webhook (raw body + signature header)
-    API->>GW: verifyWebhook(rawBody, { x-paystack-signature, verif-hash })
-    alt missing/bad proof
-      API-->>P: 401 INVALID_SIGNATURE (404 if mock)
-    else valid, ignored event
-      API-->>P: 200 { received: true }
-    else valid, failed event
-      API->>DB: UPDATE payments SET status='failed' WHERE reference=? AND status='pending'
-      API-->>P: 200 { received: true }
-    else valid, paid event
-      API->>DB: SELECT payment WHERE reference=?
-      alt payment missing or payment.provider ≠ webhook provider
-        API-->>P: 200 { received: true } (ignored)
-      else already paid
-        API-->>P: 200 { received: true } (idempotent replay)
-      else amountKobo ≠ amount×100 or currency ≠ NGN
-        API->>API: console.error "[webhook] ignoring paid event for <ref>: amount or currency mismatch"
-        API-->>P: 200 { received: true }
-      else exact match
-        API->>DB: TX: payments.status='paid', paid_at<br/>bookings SET status='PAID', paid_at, payment_reference WHERE id AND status='COMPLETED'
-        API-->>P: 200 { received: true }
-      end
-    end
-  and Fast path — customer returns to the app
-    P-->>FE: redirect to /payments/callback?reference=… (or tx_ref)
-    FE->>V: POST /api/payments/verify { reference } (customer Bearer JWT)
-    V->>V: participantBooking, caller = customer
-    V->>DB: SELECT payment / booking
-    alt already paid
-      V-->>FE: booking view (PAID)
-    else booking not COMPLETED
-      V-->>FE: 409 INVALID_STATE
-    else
-      V->>GW: provider(payment.provider).verify(reference, payment.amount)
-      alt pending
-        V-->>FE: 409 PAYMENT_PENDING ("still processing — check again")
-      else failed
-        V-->>FE: 409 PAYMENT_FAILED
-      else success with exact amount + NGN
-        V->>DB: TX: payments paid + bookings PAID (same guarded transition as webhook)
-        V-->>FE: booking view (PAID)
-      end
-    end
-  end
-  FE-->>FE: auto-refresh shows PAID and "Rate this job" appears
-  Note over P,DB: Both paths converge on the same guarded UPDATE WHERE status='COMPLETED', so webhook and verify can race or replay safely.
-```
+![Payment confirmation via webhook and customer callback](diagrams/architecture-13-payment-confirmation.svg)
 
 **Invariants**
 
@@ -989,35 +497,7 @@ sequenceDiagram
 **Goal:** once a worker saves a bank account, every future payment for that worker splits 90/10
 automatically, on every enabled provider.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant W as Worker (profile page)
-  participant API as API
-  participant GW as PaymentGateway
-  participant DB as Postgres
-  participant PS as Paystack (if enabled)
-  participant FLW as Flutterwave (if enabled)
-
-  W->>API: GET /api/workers/banks
-  API->>GW: listBanks() — cached 24 h per instance (intersection if multi-provider)
-  API-->>W: 703+ supported banks
-  W->>API: POST /api/workers/me/payout { bankCode, accountNumber (10 digits) }
-  API->>API: normalise digits, bank must be in list
-  API->>GW: resolveAccount(accountNumber, bankCode) — every provider must resolve, else 422
-  API->>DB: SELECT worker.subaccounts (existing map)
-  loop for each enabled provider
-    alt worker already has subaccount for this provider
-      API->>GW: updateSubaccount(code, ref, businessName, bankCode, accountNumber,<br/>percentageCharge 10, phone, email, previousBankCode)
-      Note over PS,FLW: null result ⇒ provider lost it or cannot move bank → create
-    end
-    API->>GW: createSubaccount(businessName, bankCode, accountNumber, percentageCharge 10, phone, email)
-    Note over API,FLW: Flutterwave requires business_email + business_mobile,<br/>duplicate "already exists" → lookup by account_bank + account_number and reuse
-    GW-->>API: subaccountCode, subaccountRef, accountName
-  end
-  API->>DB: UPDATE workers SET bank_code, bank_name, account_number (private),<br/>account_name, subaccounts = JSON map
-  API-->>W: profile with payout bankCode, bankName, accountName,<br/>accountNumberMasked, ready = every provider has a code
-```
+![Payout account setup and per-provider subaccounts](diagrams/architecture-14-payout-subaccounts.svg)
 
 - **`ready` flag drives the UI.** `payoutAccountOf()` returns `ready: true` only when *every*
   enabled provider has a subaccount code. The worker's payout card shows **"Auto payout on"** when
@@ -1043,31 +523,7 @@ sequenceDiagram
 **Goal:** give either side a way to flag a problem after acceptance, freeze the booking, and let a
 human operator resolve it with an auditable outcome.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant U as Participant (customer or worker)
-  participant API as API
-  participant DB as Postgres
-  participant AD as Admin app
-
-  U->>API: POST /api/bookings/:id/dispute { reason ≥ 5 chars }
-  API->>API: participantBooking, status ∈ ACCEPTED, IN_PROGRESS, COMPLETED, PAID, RATED
-  API->>DB: UPDATE booking SET status='DISPUTED',<br/>status_before_dispute=<previous status>, disputed_at, dispute_reason
-  API-->>U: booking view (DISPUTED)
-
-  AD->>API: GET /api/admin/disputes?status=open
-  API-->>AD: disputed bookings with full money breakdown + timeline
-  AD->>API: POST /api/admin/disputes/:id/resolve { outcome, note? }
-  alt outcome = CUSTOMER
-    API->>DB: status='CANCELLED', cancel_reason='Cancelled after dispute review'
-    Note over API: refunds are handled manually by operations
-  else outcome = WORKER or DISMISSED
-    API->>DB: status = status_before_dispute (if restorable) else ACCEPTED
-  end
-  API->>DB: record dispute_outcome, dispute_note, resolved_at
-  API-->>AD: booking
-```
+![Dispute flow](diagrams/architecture-15-disputes.svg)
 
 - Restorable prior states: `ACCEPTED, IN_PROGRESS, COMPLETED, PAID, RATED`. Anything else falls
   back to `ACCEPTED`.
@@ -1089,17 +545,7 @@ sequenceDiagram
 **Goal:** a single operator (env-configured account) can run verification, trust & safety and
 finance reconciliation without touching the database.
 
-```mermaid
-flowchart LR
-  A["POST /api/admin/login<br/>email + password"] -->|"safeEqual (sha256 + timingSafeEqual)<br/>per-IP limit: 10 / 15 min"| T["Admin JWT (12 h, typ=admin)"]
-  T --> ME["GET /admin/me"]
-  T --> ST["GET /admin/stats"]
-  T --> VQ["GET /admin/verifications<br/>GET /:id/document<br/>POST /:id/approve | /reject"]
-  T --> DQ["GET /admin/disputes<br/>POST /:id/resolve"]
-  T --> WQ["GET /admin/workers<br/>PATCH /:id { available?, suspended? }"]
-  T --> BQ["GET /admin/bookings<br/>GET /:id"]
-  T --> PQ["GET /admin/payments<br/>ledger + paid totals"]
-```
+![Admin back-office endpoints and actions](diagrams/architecture-16-admin-backoffice.svg)
 
 | Screen | Data | Actions |
 | --- | --- | --- |
@@ -1197,49 +643,7 @@ Responses are JSON; errors are `{ error: { code, message } }`. Authenticated rou
 The full security design — threat model, every control, compliance and runbooks — is in
 [SECURITY.md](SECURITY.md). In one view:
 
-```mermaid
-flowchart TB
-  subgraph Edge["Edge & transport"]
-    E1["HTTPS everywhere (Vercel)"]
-    E2["CORS allowlist: FRONTEND_URL, ADMIN_URL, CORS_ORIGINS"]
-    E3["Security headers: nosniff, X-Frame-Options DENY,<br/>Referrer-Policy, Permissions-Policy, HSTS (Next apps)<br/>nosniff + x-powered-by disabled (API)"]
-    E4["trust proxy = 1 → real client IP for limits"]
-  end
-  subgraph Identity["Identity & session"]
-    I1["Email OTP: HMAC-stored code, 5 min expiry,<br/>5 attempts, single-use, 30 s resend cooldown"]
-    I2["Per-IP rate limits: OTP 20/15 m and 30/15 m,<br/>admin login 10/15 m, waitlist 30/h"]
-    I3["Typed HS256 JWTs: auth 30 d · signup 30 m · admin 12 h<br/>(alg pinned, typ checked, user re-loaded per request)"]
-    I4["Admin login: constant-time compare,<br/>prod boot guards (JWT ≥ 32, ADMIN_PASSWORD ≥ 8)"]
-  end
-  subgraph Authorization["Authorization & business guards"]
-    A1["requireAuth · requireWorker · requireAdmin"]
-    A2["participantBooking + exact-side checks on every booking action"]
-    A3["Booking state machine, verification states, suspension"]
-    A4["Ownership-scoped reads (list endpoints filter by user id)"]
-  end
-  subgraph Money["Money integrity"]
-    M1["Provider webhook proofs: Paystack HMAC-SHA512,<br/>Flutterwave verif-hash, constant-time"]
-    M2["Exact amount (kobo) + NGN currency checks, idempotent replay"]
-    M3["Provider attribution on settlement"]
-    M4["Card data only on provider hosted checkout"]
-    M5["Paystack secret key: never sent to client, only API to Paystack"]
-    M6["Subaccount split verified by /verify and webhook amount"]
-  end
-  subgraph Data["Data protection & privacy"]
-    D1["Parameterised SQL everywhere (no string-built queries from input)"]
-    D2["Raw ID numbers never stored or logged, ID photo private,<br/>admin-only stream, deleted on decision"]
-    D3["Uploads: memory storage, size cap, MIME allowlist,<br/>magic-byte sniffing, UUID filenames,<br/>ID purpose restricted to workers"]
-    D4["PII minimisation in views: phone/address/pin gated by<br/>booking state, bank masked, no bank in public views"]
-    D5["Errors: generic 500s, provider logs status + message only,<br/>no secrets in logs"]
-  end
-  subgraph Ops["Operations & secrets"]
-    O1["Secrets only in host env dashboard / local .env,<br/>repo has .env.example placeholders only,<br/>never in NEXT_PUBLIC_*"]
-    O2["Prod boot refuses unsafe config:<br/>short JWT, OTP_DEV_CODE, missing keys, weak admin"]
-    O3["ALLOW_DEMO_APPROVE defaults off in prod"]
-    O4["Webhook URL + secret hash/keys configured in provider dashboards"]
-    O5["48-check smoke suite covers authz, webhooks, uploads, rate limit"]
-  end
-```
+![Security layer summary](diagrams/architecture-17-security-summary.svg)
 
 ---
 

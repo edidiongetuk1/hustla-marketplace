@@ -1,0 +1,16 @@
+flowchart TB
+  R["POST /api/uploads (auth required)"] --> M["multer memoryStorage<br/>1 file · size ≤ MAX_UPLOAD_MB (3 MB)"]
+  M --> F["fileFilter: declared MIME ∈ image/jpeg, png, webp, gif"]
+  F --> P{"purpose"}
+  P -->|"id"| RW{"req.user.role = WORKER?"}
+  RW -->|no| X403["403 FORBIDDEN"]
+  RW -->|yes| SNIFF
+  P -->|"portfolio (default)"| SNIFF
+  SNIFF["detectImageType(buffer)<br/>magic bytes: JPEG / PNG / GIF / WEBP"] --> OK{"valid signature?"}
+  OK -->|no| X400["400 UPLOAD_FAILED"]
+  OK -->|yes| TYPE["use sniffed MIME (ignores client claim)"]
+  TYPE --> ST{"purpose = id?"}
+  ST -->|yes| PRIV["savePrivateImage → private bucket / private-uploads dir<br/>→ private/UUID.ext (never served)"]
+  ST -->|no| PUB["saveImage → hustla-public bucket / uploads dir<br/>→ public URL /uploads/UUID.ext"]
+  PRIV --> RESP["{ url }"]
+  PUB --> RESP

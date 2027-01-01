@@ -1,0 +1,24 @@
+stateDiagram-v2
+  [*] --> REQUESTED : customer POST /bookings
+  REQUESTED --> ACCEPTED : worker accept, sets agreed_price
+  REQUESTED --> DECLINED : worker decline
+  REQUESTED --> CANCELLED : customer cancel
+  ACCEPTED --> IN_PROGRESS : worker start
+  ACCEPTED --> CANCELLED : customer cancel
+  ACCEPTED --> DISPUTED : either participant disputes
+  IN_PROGRESS --> COMPLETED : worker complete
+  IN_PROGRESS --> DISPUTED : dispute
+  COMPLETED --> PAID : payment confirmed by webhook or verify
+  COMPLETED --> DISPUTED : dispute
+  PAID --> RATED : customer rates
+  PAID --> DISPUTED : dispute
+  RATED --> DISPUTED : dispute
+  DISPUTED --> ACCEPTED : admin resolves WORKER or DISMISSED, restores prior
+  DISPUTED --> IN_PROGRESS : restore prior
+  DISPUTED --> COMPLETED : restore prior
+  DISPUTED --> PAID : restore prior
+  DISPUTED --> RATED : restore prior
+  DISPUTED --> CANCELLED : admin resolves CUSTOMER
+  DECLINED --> [*]
+  CANCELLED --> [*]
+  RATED --> [*]

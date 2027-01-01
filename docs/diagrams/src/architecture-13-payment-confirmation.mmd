@@ -1,0 +1,56 @@
+sequenceDiagram
+  autonumber
+  participant P as Provider (Paystack / Flutterwave)
+  participant API as API (/api/payments/webhook)
+  participant GW as PaymentGateway
+  participant DB as Postgres
+  participant FE as PWA (/payments/callback)
+  participant V as API (/api/payments/verify)
+
+  par Authoritative path — server-to-server webhook
+    P->>API: POST /api/payments/webhook (raw body + signature header)
+    API->>GW: verifyWebhook(rawBody, { x-paystack-signature, verif-hash })
+    alt missing/bad proof
+      API-->>P: 401 INVALID_SIGNATURE (404 if mock)
+    else valid, ignored event
+      API-->>P: 200 { received: true }
+    else valid, failed event
+      API->>DB: UPDATE payments SET status='failed' WHERE reference=? AND status='pending'
+      API-->>P: 200 { received: true }
+    else valid, paid event
+      API->>DB: SELECT payment WHERE reference=?
+      alt payment missing or payment.provider ≠ webhook provider
+        API-->>P: 200 { received: true } (ignored)
+      else already paid
+        API-->>P: 200 { received: true } (idempotent replay)
+      else amountKobo ≠ amount×100 or currency ≠ NGN
+        API->>API: console.error "[webhook] ignoring paid event for <ref>: amount or currency mismatch"
+        API-->>P: 200 { received: true }
+      else exact match
+        API->>DB: TX: payments.status='paid', paid_at<br/>bookings SET status='PAID', paid_at, payment_reference WHERE id AND status='COMPLETED'
+        API-->>P: 200 { received: true }
+      end
+    end
+  and Fast path — customer returns to the app
+    P-->>FE: redirect to /payments/callback?reference=… (or tx_ref)
+    FE->>V: POST /api/payments/verify { reference } (customer Bearer JWT)
+    V->>V: participantBooking, caller = customer
+    V->>DB: SELECT payment / booking
+    alt already paid
+      V-->>FE: booking view (PAID)
+    else booking not COMPLETED
+      V-->>FE: 409 INVALID_STATE
+    else
+      V->>GW: provider(payment.provider).verify(reference, payment.amount)
+      alt pending
+        V-->>FE: 409 PAYMENT_PENDING ("still processing — check again")
+      else failed
+        V-->>FE: 409 PAYMENT_FAILED
+      else success with exact amount + NGN
+        V->>DB: TX: payments paid + bookings PAID (same guarded transition as webhook)
+        V-->>FE: booking view (PAID)
+      end
+    end
+  end
+  FE-->>FE: auto-refresh shows PAID and "Rate this job" appears
+  Note over P,DB: Both paths converge on the same guarded UPDATE WHERE status='COMPLETED', so webhook and verify can race or replay safely.

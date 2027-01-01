@@ -1,0 +1,29 @@
+flowchart TB
+  subgraph TB1["Untrusted zone — the public internet"]
+    B["Browsers (customer, worker, admin)"]
+    ATK["Attackers / bots"]
+  end
+  subgraph TB2["Semi-trusted — provider dashboards / servers"]
+    PV["Paystack / Flutterwave servers"]
+    BR["Brevo"]
+  end
+  subgraph TB3["Trusted — Vercel runtime"]
+    FE["Next.js apps (static + edge headers)"]
+    API["Express API (the only component with secrets)"]
+  end
+  subgraph TB4["Data zone — Supabase, reachable only with service-role key"]
+    DB[("Postgres")]
+    PUB[("public bucket")]
+    PRIV[("private bucket")]
+  end
+
+  B -->|"HTTPS + JWT, all input untrusted"| FE
+  FE -->|"HTTPS REST, CORS allowlist"| API
+  PV -->|"webhook, must present proof"| API
+  API -->|"key-authenticated HTTPS"| BR
+  API -->|"key-authenticated HTTPS"| PV
+  API -->|"pooler URI"| DB
+  API -->|"service-role key — server only"| PUB
+  API -->|"service-role key — server only, never served"| PRIV
+  ATK -.->|"blocked/limited by boundaries above"| FE
+  ATK -.->|"rate-limited, signature-checked"| API

@@ -1,0 +1,23 @@
+sequenceDiagram
+  autonumber
+  participant U as Participant (customer or worker)
+  participant API as API
+  participant DB as Postgres
+  participant AD as Admin app
+
+  U->>API: POST /api/bookings/:id/dispute { reason ≥ 5 chars }
+  API->>API: participantBooking, status ∈ ACCEPTED, IN_PROGRESS, COMPLETED, PAID, RATED
+  API->>DB: UPDATE booking SET status='DISPUTED',<br/>status_before_dispute=<previous status>, disputed_at, dispute_reason
+  API-->>U: booking view (DISPUTED)
+
+  AD->>API: GET /api/admin/disputes?status=open
+  API-->>AD: disputed bookings with full money breakdown + timeline
+  AD->>API: POST /api/admin/disputes/:id/resolve { outcome, note? }
+  alt outcome = CUSTOMER
+    API->>DB: status='CANCELLED', cancel_reason='Cancelled after dispute review'
+    Note over API: refunds are handled manually by operations
+  else outcome = WORKER or DISMISSED
+    API->>DB: status = status_before_dispute (if restorable) else ACCEPTED
+  end
+  API->>DB: record dispute_outcome, dispute_note, resolved_at
+  API-->>AD: booking

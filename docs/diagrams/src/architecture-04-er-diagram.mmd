@@ -1,0 +1,127 @@
+erDiagram
+  USERS ||--o| WORKERS : "worker account (user_id)"
+  WORKERS ||--o{ VERIFICATIONS : "ID submissions"
+  WORKERS ||--o{ BOOKINGS : "receives"
+  USERS ||--o{ BOOKINGS : "creates (customer_id)"
+  BOOKINGS ||--o{ PAYMENTS : "payment attempts"
+  BOOKINGS ||--o{ REVIEWS : "two-sided reviews"
+  WORKERS ||--o{ REVIEWS : "about the worker"
+
+  USERS {
+    text id PK "u_123 or u_ada / u_w1 / u_w3 (seed)"
+    text name
+    text email UK "normalised lowercase"
+    text phone UK "E.164 +234..."
+    text role "CUSTOMER | WORKER"
+    text created_at
+  }
+  WORKERS {
+    text id PK "wk_123 (onboarding placeholder)"
+    text user_id FK "nullable for demo seed rows"
+    text name
+    text trade_id "plumber | electrician | ... | other"
+    text bio
+    text area
+    real lat
+    real lng
+    int rate_from "naira, >= 500"
+    boolean available
+    text photo_url
+    text avatar_color
+    text portfolio "JSON array <= 8 items"
+    text member_since
+    text verification_status "UNVERIFIED | PENDING | VERIFIED | REJECTED"
+    text verification_note
+    boolean onboarding_complete
+    boolean suspended
+    int jobs_completed_base
+    text bank_code
+    text bank_name
+    text account_number "worker-private"
+    text account_name "resolved by provider"
+    text subaccounts "JSON map: provider to code + ref"
+  }
+  VERIFICATIONS {
+    int id PK
+    text worker_id FK
+    text id_type "NIN | DRIVERS_LICENSE | PASSPORT | VOTERS_CARD"
+    text status "PENDING | VERIFIED | REJECTED"
+    text note
+    text document_ref "private file ref while PENDING, NULL after decision"
+    text created_at
+    text reviewed_at
+  }
+  BOOKINGS {
+    text id PK "b_123"
+    text reference UK "HST-123"
+    text customer_id FK
+    text customer_name
+    text customer_phone
+    text worker_id FK
+    text description
+    text area
+    text address
+    real lat "optional job pin (6 dp)"
+    real lng
+    text scheduled_date "YYYY-MM-DD"
+    text scheduled_time "HH:MM"
+    int customer_budget "nullable"
+    int agreed_price "nullable until accept"
+    text status "lifecycle state"
+    text created_at
+    text updated_at
+    text accepted_at
+    text started_at
+    text completed_at
+    text paid_at
+    text rated_at
+    text declined_at
+    text cancelled_at
+    text disputed_at
+    text cancel_reason
+    text decline_reason
+    text dispute_reason
+    text payment_reference
+    text status_before_dispute
+    text dispute_outcome "CUSTOMER | WORKER | DISMISSED"
+    text dispute_note
+    text resolved_at
+  }
+  REVIEWS {
+    text id PK "rev_123"
+    text booking_id FK "nullable for seed"
+    text worker_id FK
+    text author_id
+    text author_name
+    int rating "1..5 integer"
+    text comment "<= 500 chars"
+    text direction "CUSTOMER_TO_WORKER | WORKER_TO_CUSTOMER"
+    text created_at
+  }
+  PAYMENTS {
+    text reference PK "PAY-123"
+    text booking_id FK
+    int amount "naira"
+    int commission "round(10%)"
+    int payout "amount - commission"
+    text status "pending | paid | failed | abandoned"
+    text provider "paystack | flutterwave | mock | seed"
+    text created_at
+    text paid_at
+  }
+  WAITLIST {
+    int id PK
+    text name
+    text phone UK
+    text role
+    text area
+    text trade_id
+    text created_at
+  }
+  EMAIL_OTP_CODES {
+    text email PK
+    text code_hash "HMAC-SHA256(jwtSecret, email:code)"
+    int expires_at "epoch ms"
+    int attempts "0..5"
+    int last_sent_at "epoch ms (resend cooldown)"
+  }

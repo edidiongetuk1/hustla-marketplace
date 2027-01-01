@@ -1,0 +1,30 @@
+flowchart TB
+  subgraph Users
+    U1["Customer / Worker<br/>phone, PWA"]
+    U2["Admin<br/>desktop"]
+  end
+
+  subgraph Vercel["Vercel — 3 projects, auto-deployed from GitHub main"]
+    P1["<b>hustla-app</b><br/>Next.js build + static assets + edge headers"]
+    P2["<b>hustla-admin</b><br/>Next.js build + static assets + edge headers"]
+    P3["<b>backend-13g4</b><br/>api/index.js → dist/app.js<br/>maxDuration 30 s · body cap 4.5 MB"]
+  end
+
+  subgraph Supabase
+    DB[("Postgres (pooler)<br/>9 tables + indexes")]
+    PUB[("hustla-public bucket<br/>public read")]
+    PRIV[("hustla-private bucket<br/>no public access")]
+  end
+
+  U1 -->|HTTPS| P1
+  U2 -->|HTTPS| P2
+  P1 -->|HTTPS JSON + CORS| P3
+  P2 -->|HTTPS JSON + CORS| P3
+  P3 -->|pg pool| DB
+  P3 -->|service-role key| PUB
+  P3 -->|service-role key| PRIV
+  P3 -->|"email API key"| Brevo["Brevo"]
+  P3 -->|"secret key"| Paystack["Paystack"]
+  P3 -->|"secret key + hash"| Flutterwave["Flutterwave"]
+  Paystack -->|"POST /api/payments/webhook"| P3
+  Flutterwave -->|"POST /api/payments/webhook"| P3

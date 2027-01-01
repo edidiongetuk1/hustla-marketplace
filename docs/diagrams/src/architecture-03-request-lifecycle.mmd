@@ -1,0 +1,18 @@
+flowchart TB
+  REQ["Incoming request"] --> TP["trust proxy = 1<br/>(req.ip = real caller behind Vercel)"]
+  TP --> CORS["cors({ origin: corsOrigins })<br/>frontend, admin, CORS_ORIGINS"]
+  CORS --> HDR["X-Content-Type-Options: nosniff<br/>(every response)"]
+  HDR --> JSON["express.json limit 1 MB<br/>captures rawBody for webhook signatures"]
+  JSON --> STATIC["/uploads static (public images only;<br/>private/ is a different directory, never served)"]
+  STATIC --> R{"Route prefix"}
+  R -->|/api/health| H["Provider self-report"]
+  R -->|/api/waitlist| WL["Waitlist router"]
+  R -->|/api/auth| AU["Auth router<br/>OTP request/verify · signup · /me"]
+  R -->|/api/me| ME["Profile router"]
+  R -->|/api/workers| WK["Workers router<br/>public search/profile + auth /me/*"]
+  R -->|/api/bookings| BK["Bookings router<br/>participant + state-machine guarded"]
+  R -->|/api/payments| PY["Payments router<br/>public webhook/providers + auth initiate/verify"]
+  R -->|/api/uploads| UP["Uploads router<br/>image sniffing → public or private"]
+  R -->|/api/admin| AD["Admin router<br/>public login + requireAdmin rest"]
+  R -->|anything else| NF["404 JSON NOT_FOUND"]
+  H & WL & AU & ME & WK & BK & PY & UP & AD --> ERR["errorHandler<br/>ApiError → JSON · multer → 400 · bad JSON → 400<br/>unexpected → log + generic 500"]

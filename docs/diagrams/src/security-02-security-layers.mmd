@@ -1,0 +1,7 @@
+flowchart LR
+  L1["<b>Layer 1 · Edge</b><br/>HTTPS · HSTS · CORS allowlist<br/>security headers · nosniff<br/>trust proxy = 1"] --> L2["<b>Layer 2 · Identity</b><br/>Email OTP (HMAC, expiry, attempts,<br/>single-use, cooldown, IP limits)<br/>typed HS256 JWTs · admin login"]
+  L2 --> L3["<b>Layer 3 · Authorization</b><br/>requireAuth / requireWorker /<br/>requireAdmin · participantBooking ·<br/>exact-side checks · state machine"]
+  L3 --> L4["<b>Layer 4 · Input &amp; Data</b><br/>shape + bounds validation ·<br/>parameterised SQL · explicit column<br/>updates · view projections (PII gating)"]
+  L4 --> L5["<b>Layer 5 · Money</b><br/>server-side price · provider proof ·<br/>exact amount + NGN · provider<br/>attribution · idempotency · split salts"]
+  L5 --> L6["<b>Layer 6 · Assets</b><br/>magic-byte upload sniffing ·<br/>private bucket never served ·<br/>admin-only doc stream · delete on decision"]
+  L6 --> L7["<b>Layer 7 · Ops</b><br/>env guards · secret separation ·<br/>log hygiene · rate limits ·<br/>48-check smoke suite · rotation runbooks"]

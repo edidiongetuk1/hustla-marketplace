@@ -87,37 +87,7 @@ security design follows five principles that are visible throughout the code:
 
 ### 2.3 Trust boundaries
 
-```mermaid
-flowchart TB
-  subgraph TB1["Untrusted zone — the public internet"]
-    B["Browsers (customer, worker, admin)"]
-    ATK["Attackers / bots"]
-  end
-  subgraph TB2["Semi-trusted — provider dashboards / servers"]
-    PV["Paystack / Flutterwave servers"]
-    BR["Brevo"]
-  end
-  subgraph TB3["Trusted — Vercel runtime"]
-    FE["Next.js apps (static + edge headers)"]
-    API["Express API (the only component with secrets)"]
-  end
-  subgraph TB4["Data zone — Supabase, reachable only with service-role key"]
-    DB[("Postgres")]
-    PUB[("public bucket")]
-    PRIV[("private bucket")]
-  end
-
-  B -->|"HTTPS + JWT, all input untrusted"| FE
-  FE -->|"HTTPS REST, CORS allowlist"| API
-  PV -->|"webhook, must present proof"| API
-  API -->|"key-authenticated HTTPS"| BR
-  API -->|"key-authenticated HTTPS"| PV
-  API -->|"pooler URI"| DB
-  API -->|"service-role key — server only"| PUB
-  API -->|"service-role key — server only, never served"| PRIV
-  ATK -.->|"blocked/limited by boundaries above"| FE
-  ATK -.->|"rate-limited, signature-checked"| API
-```
+![Trust boundaries between browser, API, database, storage, providers and attacker](diagrams/security-01-trust-boundaries.svg)
 
 Boundaries enforced in code:
 
@@ -131,15 +101,7 @@ Boundaries enforced in code:
 
 ## 3. Security layers at a glance
 
-```mermaid
-flowchart LR
-  L1["<b>Layer 1 · Edge</b><br/>HTTPS · HSTS · CORS allowlist<br/>security headers · nosniff<br/>trust proxy = 1"] --> L2["<b>Layer 2 · Identity</b><br/>Email OTP (HMAC, expiry, attempts,<br/>single-use, cooldown, IP limits)<br/>typed HS256 JWTs · admin login"]
-  L2 --> L3["<b>Layer 3 · Authorization</b><br/>requireAuth / requireWorker /<br/>requireAdmin · participantBooking ·<br/>exact-side checks · state machine"]
-  L3 --> L4["<b>Layer 4 · Input &amp; Data</b><br/>shape + bounds validation ·<br/>parameterised SQL · explicit column<br/>updates · view projections (PII gating)"]
-  L4 --> L5["<b>Layer 5 · Money</b><br/>server-side price · provider proof ·<br/>exact amount + NGN · provider<br/>attribution · idempotency · split salts"]
-  L5 --> L6["<b>Layer 6 · Assets</b><br/>magic-byte upload sniffing ·<br/>private bucket never served ·<br/>admin-only doc stream · delete on decision"]
-  L6 --> L7["<b>Layer 7 · Ops</b><br/>env guards · secret separation ·<br/>log hygiene · rate limits ·<br/>48-check smoke suite · rotation runbooks"]
-```
+![Security layers at a glance](diagrams/security-02-security-layers.svg)
 
 ---
 

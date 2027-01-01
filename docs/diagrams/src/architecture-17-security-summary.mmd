@@ -1,0 +1,41 @@
+flowchart TB
+  subgraph Edge["Edge & transport"]
+    E1["HTTPS everywhere (Vercel)"]
+    E2["CORS allowlist: FRONTEND_URL, ADMIN_URL, CORS_ORIGINS"]
+    E3["Security headers: nosniff, X-Frame-Options DENY,<br/>Referrer-Policy, Permissions-Policy, HSTS (Next apps)<br/>nosniff + x-powered-by disabled (API)"]
+    E4["trust proxy = 1 → real client IP for limits"]
+  end
+  subgraph Identity["Identity & session"]
+    I1["Email OTP: HMAC-stored code, 5 min expiry,<br/>5 attempts, single-use, 30 s resend cooldown"]
+    I2["Per-IP rate limits: OTP 20/15 m and 30/15 m,<br/>admin login 10/15 m, waitlist 30/h"]
+    I3["Typed HS256 JWTs: auth 30 d · signup 30 m · admin 12 h<br/>(alg pinned, typ checked, user re-loaded per request)"]
+    I4["Admin login: constant-time compare,<br/>prod boot guards (JWT ≥ 32, ADMIN_PASSWORD ≥ 8)"]
+  end
+  subgraph Authorization["Authorization & business guards"]
+    A1["requireAuth · requireWorker · requireAdmin"]
+    A2["participantBooking + exact-side checks on every booking action"]
+    A3["Booking state machine, verification states, suspension"]
+    A4["Ownership-scoped reads (list endpoints filter by user id)"]
+  end
+  subgraph Money["Money integrity"]
+    M1["Provider webhook proofs: Paystack HMAC-SHA512,<br/>Flutterwave verif-hash, constant-time"]
+    M2["Exact amount (kobo) + NGN currency checks, idempotent replay"]
+    M3["Provider attribution on settlement"]
+    M4["Card data only on provider hosted checkout"]
+    M5["Paystack secret key: never sent to client, only API to Paystack"]
+    M6["Subaccount split verified by /verify and webhook amount"]
+  end
+  subgraph Data["Data protection & privacy"]
+    D1["Parameterised SQL everywhere (no string-built queries from input)"]
+    D2["Raw ID numbers never stored or logged, ID photo private,<br/>admin-only stream, deleted on decision"]
+    D3["Uploads: memory storage, size cap, MIME allowlist,<br/>magic-byte sniffing, UUID filenames,<br/>ID purpose restricted to workers"]
+    D4["PII minimisation in views: phone/address/pin gated by<br/>booking state, bank masked, no bank in public views"]
+    D5["Errors: generic 500s, provider logs status + message only,<br/>no secrets in logs"]
+  end
+  subgraph Ops["Operations & secrets"]
+    O1["Secrets only in host env dashboard / local .env,<br/>repo has .env.example placeholders only,<br/>never in NEXT_PUBLIC_*"]
+    O2["Prod boot refuses unsafe config:<br/>short JWT, OTP_DEV_CODE, missing keys, weak admin"]
+    O3["ALLOW_DEMO_APPROVE defaults off in prod"]
+    O4["Webhook URL + secret hash/keys configured in provider dashboards"]
+    O5["48-check smoke suite covers authz, webhooks, uploads, rate limit"]
+  end

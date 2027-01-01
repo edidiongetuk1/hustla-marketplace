@@ -1,0 +1,8 @@
+flowchart LR
+  A["Signup as WORKER"] --> B["Placeholder worker row<br/>wk_123, UNVERIFIED, not onboarded"]
+  B --> C["Onboarding form:<br/>trade · bio (10–600) · area · lat/lng<br/>rate ≥ ₦500 · portfolio ≤ 8 · photo"]
+  C --> D["PUT /api/workers/me<br/>validates trade, bio, area, coords, rate"]
+  D --> E["onboarding_complete = TRUE"]
+  E --> F["Still invisible to customers:<br/>verification_status = UNVERIFIED"]
+  F --> G["ID verification → PENDING → admin VERIFIED"]
+  G --> H["Searchable + bookable"]

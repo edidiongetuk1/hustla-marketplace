@@ -1,0 +1,36 @@
+sequenceDiagram
+  autonumber
+  participant C as Customer (booking page)
+  participant FE as PWA
+  participant API as API
+  participant DB as Postgres
+  participant GW as PaymentGateway (enabled providers)
+  participant P as Chosen provider (Paystack or Flutterwave)
+
+  C->>FE: Tap "Pay ₦X now"
+  FE->>API: GET /api/payments/providers (public)
+  API-->>FE: { providers: [{ id, label }, …] }
+  alt one provider enabled
+    FE->>API: POST /api/payments/initiate { bookingId }
+  else several enabled
+    C->>FE: "Choose how to pay" popup → tap Paystack or Flutterwave
+    FE->>API: POST /api/payments/initiate { bookingId, provider: paystack or flutterwave }
+  end
+  API->>API: participantBooking · caller = customer · status = COMPLETED · agreed_price present
+  API->>GW: get(provider) — must be enabled, else 400 INVALID_PROVIDER
+  API->>DB: retire previous pending payment (→ abandoned) unless mock
+  API->>DB: TX nextSeq → INSERT payments PAY-123<br/>amount=price · commission=round(10%) · payout=amount−commission<br/>status=pending · provider=chosen
+  API->>DB: SELECT worker.subaccounts → code for this provider
+  API->>GW: provider.initiate(reference, amountNaira, bookingId,<br/>customerEmail, customerName, subaccountCode, platformFeeKobo)
+  alt subaccount exists
+    API->>P: create checkout WITH split<br/>Paystack: subaccount + bearer account + transaction_charge(commission kobo)<br/>Flutterwave: subaccounts list with flat commission naira
+  else no subaccount
+    API->>P: create checkout unsplit (manual settlement later)
+  end
+  P-->>API: { authorizationUrl, reference }
+  alt provider rejects split (HTTP 4xx: stale/disabled subaccount)
+    API->>API: console.warn "[payments] split initialisation failed for REF, retrying without subaccount"
+    API->>P: retry checkout unsplit
+  end
+  API-->>FE: { authorizationUrl, reference, mock }
+  FE->>P: redirect/browser to hosted checkout (card data never touches Hustla)

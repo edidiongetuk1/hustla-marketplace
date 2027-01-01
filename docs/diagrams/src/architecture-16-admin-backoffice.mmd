@@ -1,0 +1,9 @@
+flowchart LR
+  A["POST /api/admin/login<br/>email + password"] -->|"safeEqual (sha256 + timingSafeEqual)<br/>per-IP limit: 10 / 15 min"| T["Admin JWT (12 h, typ=admin)"]
+  T --> ME["GET /admin/me"]
+  T --> ST["GET /admin/stats"]
+  T --> VQ["GET /admin/verifications<br/>GET /:id/document<br/>POST /:id/approve | /reject"]
+  T --> DQ["GET /admin/disputes<br/>POST /:id/resolve"]
+  T --> WQ["GET /admin/workers<br/>PATCH /:id { available?, suspended? }"]
+  T --> BQ["GET /admin/bookings<br/>GET /:id"]
+  T --> PQ["GET /admin/payments<br/>ledger + paid totals"]
