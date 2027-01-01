@@ -382,7 +382,7 @@ export class PaystackPaymentProvider implements PaymentProvider {
   }
 
   async createSubaccount(input: SubaccountInput): Promise<SubaccountResult> {
-    const { ok, body } = await this.call("/subaccount", {
+    const { status, ok, body } = await this.call("/subaccount", {
       method: "POST",
       body: {
         business_name: input.businessName,
@@ -399,6 +399,9 @@ export class PaystackPaymentProvider implements PaymentProvider {
         subaccountRef: null,
       };
     }
+    console.error(
+      `[payments] paystack subaccount create failed: HTTP ${status} ${body?.message ?? "no message"}`
+    );
     fail("We couldn't set up your payout account with Paystack. Please try again.", "PAYOUT_SUBACCOUNT_FAILED", 502);
   }
 
@@ -422,6 +425,9 @@ export class PaystackPaymentProvider implements PaymentProvider {
         subaccountRef: null,
       };
     }
+    console.error(
+      `[payments] paystack subaccount update failed: HTTP ${status} ${body?.message ?? "no message"}`
+    );
     fail("We couldn't update your payout account with Paystack. Please try again.", "PAYOUT_SUBACCOUNT_FAILED", 502);
   }
 }
@@ -705,6 +711,9 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
       const existing = await this.findSubaccount(input.bankCode, input.accountNumber);
       if (existing) return existing;
     }
+    console.error(
+      `[payments] flutterwave subaccount create failed: HTTP ${status} ${typeof body?.message === "string" ? body.message : "no message"}`
+    );
     fail("We couldn't set up your payout account with Flutterwave. Please try again.", "PAYOUT_SUBACCOUNT_FAILED", 502);
   }
 
@@ -747,6 +756,9 @@ export class FlutterwavePaymentProvider implements PaymentProvider {
         subaccountRef: ref,
       };
     }
+    console.error(
+      `[payments] flutterwave subaccount update failed: HTTP ${status} ${typeof body?.message === "string" ? body.message : "no message"}`
+    );
     fail("We couldn't update your payout account with Flutterwave. Please try again.", "PAYOUT_SUBACCOUNT_FAILED", 502);
   }
 }
